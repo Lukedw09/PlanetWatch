@@ -14,6 +14,7 @@ import {
   type Vec3,
 } from "./ephemeris";
 import { drawPlanetIcon } from "./icons";
+import { terminatorShade, terminatorSoftness } from "./shade";
 
 function resize(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
   const w = canvas.clientWidth;
@@ -61,7 +62,12 @@ export function poleAngle(north: Vec3, toEarth: Vec3): number {
   return Math.atan2(dot(p, east), dot(p, c));
 }
 
-export function drawOrbit(canvas: HTMLCanvasElement, snap: PlanetSnapshot, loc: Location): void {
+export function drawOrbit(
+  canvas: HTMLCanvasElement,
+  snap: PlanetSnapshot,
+  loc: Location,
+  opts?: { caption?: boolean },
+): void {
   const ctx = resize(canvas);
   if (!ctx) return;
   const w = canvas.clientWidth;
@@ -74,7 +80,8 @@ export function drawOrbit(canvas: HTMLCanvasElement, snap: PlanetSnapshot, loc: 
   const radii = diagramOrbitRadii(profile(snap.id).kind, earthAu, planetAu);
   const earthAng = Math.atan2(earth.y, earth.x);
   const planetAng = Math.atan2(planet.y, planet.x);
-  const captionH = 34;
+  const caption = opts?.caption ?? false;
+  const captionH = caption ? 34 : 0;
   const fit = Math.max(radii.earth, radii.planet) * 1.22;
   const s = (Math.min(w * 0.92, (h - captionH) * 0.86) * 0.5) / fit;
   const cx = w * 0.5;
@@ -143,11 +150,13 @@ export function drawOrbit(canvas: HTMLCanvasElement, snap: PlanetSnapshot, loc: 
   ctx.fillText(snap.name, nameAt[0], nameAt[1]);
 
   const opposition = snap.daysToOpposition != null;
-  const note = opposition
-    ? `Opposition in ${Math.round(snap.daysToOpposition ?? 0)} days`
-    : snap.daysToMaxElongation != null && snap.maxElongationKind
-      ? `Greatest ${snap.maxElongationKind} elongation in ${Math.round(snap.daysToMaxElongation)} days`
-      : "";
+  const note = !caption
+    ? ""
+    : opposition
+      ? `Opposition in ${Math.round(snap.daysToOpposition ?? 0)} days`
+      : snap.daysToMaxElongation != null && snap.maxElongationKind
+        ? `Greatest ${snap.maxElongationKind} elongation in ${Math.round(snap.daysToMaxElongation)} days`
+        : "";
   if (note) {
     ctx.fillStyle = "#cccca8";
     ctx.font = "12px Segoe UI, Helvetica, sans-serif";
@@ -207,6 +216,9 @@ function sampleMap(data: ImageData, lonDeg: number, latDeg: number): [number, nu
   }) as [number, number, number];
 }
 
+let globeCanvas: HTMLCanvasElement | null = null;
+let globePixels: ImageData | null = null;
+
 function paintGlobe(ctx: CanvasRenderingContext2D, r: number, snap: PlanetSnapshot): void {
   const pa = poleAngle(snap.north, snap.toEarth);
   const subLat = (snap.subLatDeg * Math.PI) / 180;
@@ -219,13 +231,17 @@ function paintGlobe(ctx: CanvasRenderingContext2D, r: number, snap: PlanetSnapsh
   const rc = Math.cos(-rot);
   const rs = Math.sin(-rot);
   const pixels = dialPixels(snap.id);
-  const size = Math.max(48, Math.ceil(r * 2));
-  const globe = document.createElement("canvas");
-  globe.width = size;
-  globe.height = size;
-  const g = globe.getContext("2d");
+  const size = Math.max(96, Math.min(240, Math.ceil(r * 2.4)));
+  if (!globeCanvas) globeCanvas = document.createElement("canvas");
+  if (globeCanvas.width !== size || globeCanvas.height !== size) {
+    globeCanvas.width = size;
+    globeCanvas.height = size;
+    globePixels = null;
+  }
+  const g = globeCanvas.getContext("2d", { willReadFrequently: true });
   if (!g) return;
-  const img = g.createImageData(size, size);
+  if (!globePixels || globePixels.width !== size) globePixels = g.createImageData(size, size);
+  const img = globePixels;
   const pole = { e: 0, n: cl, f: sl };
   const front = { e: 0, n: 0, f: 1 };
   const refRaw = {
@@ -260,9 +276,8 @@ function paintGlobe(ctx: CanvasRenderingContext2D, r: number, snap: PlanetSnapsh
       ];
       if (pixels) rgb = sampleMap(pixels, lon, (lat * 180) / Math.PI);
       const xr = right * rc - down * rs;
-      const nz = facing;
-      const illum = xr * Math.sin(phi) + nz * Math.cos(phi);
-      const shade = illum > 0.05 ? 1 : illum > -0.05 ? 0.45 : 0.07;
+      const illum = xr * Math.sin(phi) + facing * Math.cos(phi);
+      const shade = terminatorShade(illum, terminatorSoftness(snap.id));
       const o = (y * size + x) * 4;
       img.data[o] = rgb[0] * shade;
       img.data[o + 1] = rgb[1] * shade;
@@ -275,7 +290,7 @@ function paintGlobe(ctx: CanvasRenderingContext2D, r: number, snap: PlanetSnapsh
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.clip();
-  ctx.drawImage(globe, -r, -r, r * 2, r * 2);
+  ctx.drawImage(globeCanvas, -r, -r, r * 2, r * 2);
   ctx.restore();
 }
 
@@ -322,30 +337,23 @@ function drawTickRing(ctx: CanvasRenderingContext2D, radius: number): void {
   ctx.restore();
 }
 
-export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void {
-  const ctx = resize(canvas);
-  if (!ctx) return;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  const moons = snap.moons.length > 0;
-  const stripY = moons ? 22 : 0;
-  const captionY = moons ? 58 : 14;
-  const saturn = snap.id === "saturn";
-  const compassTop = captionY + 8;
-  const availH = Math.max(40, h - compassTop - 4);
-  let r = Math.min(w - 16, availH) * (saturn ? 0.16 : 0.32);
-  const tickPad = 18;
-  const tickRadiusFor = (radius: number) => (saturn ? radius * 2.12 + 4 : radius + 3);
-  if ((tickRadiusFor(r) + tickPad) * 2 > availH) {
-    r *= availH / ((tickRadiusFor(r) + tickPad) * 2);
+function compassFit(limit: number, saturn: boolean): { r: number; tick: number } {
+  const labelPad = 28;
+  if (saturn) {
+    const r = Math.max(12, (limit - labelPad - 4) / 2.16);
+    return { r, tick: r * 2.12 + 4 };
   }
-  const tickRadius = tickRadiusFor(r);
-  const cx = w / 2;
-  const cy = compassTop + tickRadius + tickPad;
+  const r = Math.max(18, limit - labelPad);
+  return { r, tick: r + 3 };
+}
+
+function paintCompass(ctx: CanvasRenderingContext2D, snap: PlanetSnapshot, cx: number, cy: number, limit: number): void {
+  const saturn = snap.id === "saturn";
+  const { r, tick } = compassFit(limit, saturn);
   const pa = poleAngle(snap.north, snap.toEarth);
   ctx.save();
   ctx.translate(cx, cy);
-  drawTickRing(ctx, tickRadius);
+  drawTickRing(ctx, tick);
   if (saturn) strokeSaturnRings(ctx, r, snap.subLatDeg, "back");
   paintGlobe(ctx, r, snap);
   if (saturn) strokeSaturnRings(ctx, r, snap.subLatDeg, "front");
@@ -361,23 +369,16 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void 
   ctx.textBaseline = "middle";
   ctx.fillText("N", -Math.sin(pa) * (r + 12), -Math.cos(pa) * (r + 12));
   ctx.restore();
-  ctx.fillStyle = "#9a9a9a";
-  ctx.font = "11px ui-monospace, Menlo, Consolas, monospace";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  const paDeg = (pa * 180) / Math.PI;
-  ctx.fillText(
-    `Pole ${paDeg.toFixed(0)}° · ${Math.round(snap.illuminationPct)}% lit · phase ${snap.phaseAngleDeg.toFixed(0)}°`,
-    8,
-    captionY,
-  );
+}
 
-  if (!moons) return;
-  const y = stripY;
-  const left = 18;
-  const right = w - 18;
+/** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
+function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap: PlanetSnapshot): void {
+  if (snap.moons.length === 0 || w < 2 || h < 2) return;
+  const y = 16;
+  const left = 16;
+  const right = w - 16;
   const mid = (left + right) / 2;
-  const half = (right - left) / 2 - 8;
+  const half = Math.max(8, (right - left) / 2 - 8);
   const radiusAu = profile(snap.id).radiusKm / AU_KM;
   const maxAu = Math.max(...snap.moons.map((m) => Math.abs(m.eastAu)), radiusAu * 2);
   ctx.strokeStyle = "rgba(204,204,168,0.55)";
@@ -392,28 +393,70 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void 
   ctx.fillStyle = "#787878";
   ctx.font = "10px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "center";
-    ctx.fillText("E", left, y - 12);
-    ctx.fillText("W", right, y - 12);
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("E", left, y - 8);
+  ctx.fillText("W", right, y - 8);
+  ctx.font = "10px Segoe UI, Helvetica, sans-serif";
   const placed = snap.moons
-    .map((m) => ({ m, x: mid - (m.eastAu / maxAu) * half }))
+    .map((m) => ({ m, x: mid - (m.eastAu / maxAu) * half, w: ctx.measureText(m.name).width + 10 }))
     .sort((a, b) => a.x - b.x);
-  const used: { x: number; level: number }[] = [];
-  for (const { m, x } of placed) {
+  const used: { x: number; level: number; w: number }[] = [];
+  for (const { m, x, w: labelW } of placed) {
     let level = 0;
-    while (used.some((slot) => slot.level === level && Math.abs(slot.x - x) < 62)) level += 1;
-    used.push({ x, level });
+    while (used.some((slot) => slot.level === level && Math.abs(slot.x - x) < (slot.w + labelW) / 2)) level += 1;
+    if (level > 3) level = 3;
+    used.push({ x, level, w: labelW });
     ctx.fillStyle = m.color;
     ctx.beginPath();
     ctx.arc(x, y, m.name === "Titan" || m.name === "Ganymede" ? 4.2 : 3.2, 0, Math.PI * 2);
     ctx.fill();
     if (m.onDisk || m.shadowOnDisk) {
       ctx.strokeStyle = "#fce4b4";
+      ctx.lineWidth = 1;
       ctx.stroke();
     }
     ctx.fillStyle = "#fcfcfc";
     ctx.font = "10px Segoe UI, Helvetica, sans-serif";
-    ctx.fillText(m.name, x, y + 14 + level * 11);
+    const labelY = Math.min(h - 3, y + 15 + level * 18);
+    ctx.fillText(m.name, x, labelY);
   }
+}
+
+export function drawMoonBar(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void {
+  const ctx = resize(canvas);
+  if (!ctx) return;
+  paintMoonBar(ctx, canvas.clientWidth, canvas.clientHeight, snap);
+}
+
+export function phaseCaption(snap: PlanetSnapshot): string {
+  const pa = (poleAngle(snap.north, snap.toEarth) * 180) / Math.PI;
+  return `Pole ${pa.toFixed(0)}° · ${Math.round(snap.illuminationPct)}% lit · phase ${snap.phaseAngleDeg.toFixed(0)}°`;
+}
+
+/**
+ * `compass` fills the canvas with the dial, anchored by its box.
+ * `stacked` keeps the moon strip and phase line inside the canvas for the narrow layout.
+ */
+export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: "compass" | "stacked" = "compass"): void {
+  const ctx = resize(canvas);
+  if (!ctx) return;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (mode === "compass") {
+    paintCompass(ctx, snap, w / 2, h / 2, Math.min(w, h) / 2 - 1);
+    return;
+  }
+  const moons = snap.moons.length > 0;
+  const captionY = moons ? 58 : 14;
+  const top = captionY + 8;
+  const limit = Math.max(36, Math.min(w, h - top) / 2 - 2);
+  paintCompass(ctx, snap, w / 2, top + limit, limit);
+  ctx.fillStyle = "#9a9a9a";
+  ctx.font = "11px ui-monospace, Menlo, Consolas, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(phaseCaption(snap), 8, captionY);
+  if (moons) paintMoonBar(ctx, w, 56, snap);
 }
 
 export function updateDistance(snap: PlanetSnapshot): void {
