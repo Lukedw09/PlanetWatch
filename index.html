@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#05070b" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="PlanetWatch: live phase, rings, moons, and where to look for every planet from your location."
+    />
+    <meta name="application-name" content="PlanetWatch" />
+    <meta name="apple-mobile-web-app-title" content="PlanetWatch" />
+    <title>PlanetWatch</title>
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./src/style.css" />
+    <link rel="stylesheet" href="./src/nav.css" />
+  </head>
+  <body data-panel="readout" data-planet="jupiter">
+    <div id="app">
+      <header id="title">
+        <h1>PlanetWatch</h1>
+        <p class="credit">
+          Live geometry from
+          <a href="https://github.com/cosinekitty/astronomy" target="_blank" rel="noopener">astronomy-engine</a>.
+          Planet maps ©
+          <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>
+          (CC BY 4.0), from NASA imagery. Mars relief: NASA / USGS MOLA. Mercury relief is shaded from the MESSENGER mosaic.
+        </p>
+        <nav class="author" aria-label="Author">
+          <a href="https://lukedw09.com" target="_blank" rel="noopener">lukedw09.com</a>
+          <span class="author-dot" aria-hidden="true">·</span>
+          <a href="https://x.com/lukedw09" target="_blank" rel="noopener">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
+              <path
+                fill="currentColor"
+                d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.744l7.725-8.835L1.254 2.25H8.08l4.253 5.622L18.244 2.25zm-1.161 17.52h1.833L7.084 4.126H5.117z"
+              />
+            </svg>
+            @lukedw09
+          </a>
+        </nav>
+      </header>
+
+      <div id="stage">
+        <canvas id="planet" aria-label="The selected planet as it looks from Earth right now"></canvas>
+        <div id="labels" aria-hidden="true"></div>
+        <p id="status">Loading…</p>
+      </div>
+
+      <div id="distance" role="img" aria-label="Earth to planet distance">
+        <div class="earth" aria-hidden="true"></div>
+        <div class="track">
+          <div id="dist-caption"></div>
+          <div class="line"></div>
+          <div class="ticks" id="dist-ticks"></div>
+          <canvas id="dist-planet" width="36" height="36" aria-hidden="true"></canvas>
+        </div>
+      </div>
+
+      <div id="tabs" role="tablist" aria-label="Diagrams and data">
+        <button type="button" role="tab" data-tab="orbit" aria-selected="false">Orbit</button>
+        <button type="button" role="tab" data-tab="dial" aria-selected="false">View</button>
+        <button type="button" role="tab" data-tab="readout" aria-selected="true">Data</button>
+      </div>
+
+      <div id="orbit" class="panel">
+        <canvas id="orbit-canvas" aria-label="Planet orbit seen from above the ecliptic, with your place on Earth"></canvas>
+      </div>
+      <div id="dial" class="panel">
+        <canvas id="dial-2d" aria-label="Planet disk, pole, and moon positions"></canvas>
+      </div>
+      <div id="readout" class="panel active"></div>
+
+      <footer id="controls">
+        <div class="loc-row">
+          <span id="loc-label">Los Angeles</span>
+          <button id="loc-btn" type="button">Use my location</button>
+          <span id="loc-note">Location stays on this device.</span>
+        </div>
+        <div class="time-row">
+          <button id="day-back" type="button" aria-label="Back one day">−1d</button>
+          <button id="hour-back" type="button" aria-label="Back one hour">−1h</button>
+          <div class="scrub-row">
+            <input
+              id="scrub"
+              type="range"
+              min="-8784"
+              max="8784"
+              step="1"
+              value="0"
+              aria-label="Time offset from now in hours"
+            />
+          </div>
+          <button id="hour-fwd" type="button" aria-label="Forward one hour">+1h</button>
+          <button id="day-fwd" type="button" aria-label="Forward one day">+1d</button>
+          <button id="now" type="button">Now</button>
+        </div>
+        <div class="play-row">
+          <button id="play" type="button" aria-pressed="false" aria-label="Play time lapse">Play</button>
+          <button id="reverse" type="button" aria-pressed="false" aria-label="Reverse direction">Reverse</button>
+          <div class="speeds" role="group" aria-label="Playback speed">
+            <button type="button" data-rate="3600" aria-pressed="false">1 h/s</button>
+            <button type="button" data-rate="21600" aria-pressed="false">6 h/s</button>
+            <button type="button" data-rate="86400" aria-pressed="true">1 day/s</button>
+            <button type="button" data-rate="604800" aria-pressed="false">1 week/s</button>
+          </div>
+        </div>
+        <div class="time-meta">
+          <span id="live-flag" class="on">Live</span>
+          <span id="offset-label">now</span>
+        </div>
+      </footer>
+    </div>
+
+    <nav class="mw-nav" aria-label="Planets">
+      <button type="button" class="mw-nav-btn" id="menu-btn" aria-expanded="false" aria-controls="drawer">Menu</button>
+    </nav>
+    <div class="mw-drawer" id="drawer" hidden>
+      <button type="button" class="mw-backdrop" aria-label="Close menu"></button>
+      <div class="mw-panel" role="dialog" aria-label="Planets tonight">
+        <div class="mw-panel-head">
+          <button type="button" class="mw-close">Close</button>
+        </div>
+        <p class="mw-kicker">Tonight from <span id="menu-place">Los Angeles</span></p>
+        <ul class="mw-programs" id="planet-list"></ul>
+      </div>
+    </div>
+
+    <noscript>
+      <p class="status">PlanetWatch needs JavaScript. Positions are computed in your browser.</p>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
