@@ -85,6 +85,16 @@ export const PLANETS: readonly PlanetProfile[] = [
 export const SATURN_RING_OUTER_KM = 136775;
 
 const JUPITER_RADIUS_KM = 71492;
+/**
+ * Longitude of the Great Red Spot in `public/textures/jupiter.jpg`.
+ * Measured on the bundled Solar System Scope map: 0 is the left edge.
+ */
+export const JUPITER_GRS_TEXTURE_LON = 134;
+/**
+ * Those equirectangular maps put longitude 0 in the center of the image,
+ * so the left edge (our texture longitude 0) is 180°.
+ */
+export const CENTERED_MAP_OFFSET = 180;
 const GRS_EPOCH_MS = Date.UTC(2026, 5, 1);
 const GRS_EPOCH_LON = 91;
 /** JUPOS / Sky & Telescope linear drift: +1.75° of System II per mean month after 1 June 2026. */
@@ -653,13 +663,15 @@ export function planetSnapshot(
   if (id === "jupiter") {
     grsLon = grsSystemIILongitude(date);
     const cm = jupiterCentralMeridianII(date);
-    // Texture paints the spot at longitude 180. Shift so it faces us when CM == grsLon.
-    subLon = norm360(cm - grsLon + 180);
+    // Turn the real map so the Great Red Spot faces Earth when System II matches it.
+    subLon = norm360(cm - grsLon + JUPITER_GRS_TEXTURE_LON);
     grsTransit = nextGrsTransit(date);
     moons = galileanMoons(date, north, toEarth, toSun);
     if (opts.events) moonEvent = nextJupiterEvent(date);
   } else if (id === "saturn") {
     moons = saturnMoons(date, north, toEarth);
+  } else if (id === "mars" || id === "mercury") {
+    subLon = norm360(subLon + CENTERED_MAP_OFFSET);
   } else if (id === "venus") {
     // Cloud deck superrotates in about 4.2 days, retrograde relative to the stars.
     const cloud = ((julianDay(date) - 2451545.0) * -360) / 4.2;
@@ -792,9 +804,9 @@ export function timezoneFor(lon: number, fromWeather?: string | null): string {
   return `Etc/GMT${etc >= 0 ? "+" : ""}${etc}`;
 }
 
-/** Texture longitude 180 is the Great Red Spot, so the east-offset test can use the rendered sub-longitude. */
+/** Texture longitude that should face Earth so the Great Red Spot is on the central meridian. */
 export function renderedSubLongitude(snap: Pick<PlanetSnapshot, "id" | "subLonDeg" | "grsLon">, date: Date): number {
   if (snap.id !== "jupiter" || snap.grsLon == null) return snap.subLonDeg;
   const cm = jupiterCentralMeridianII(date);
-  return norm360(cm - snap.grsLon + 180);
+  return norm360(cm - snap.grsLon + JUPITER_GRS_TEXTURE_LON);
 }

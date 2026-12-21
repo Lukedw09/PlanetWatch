@@ -124,8 +124,9 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   position: absolute;
   left: 0;
   right: 336px;
-  top: 46%;
-  transform: translateY(-50%);
+  top: auto;
+  bottom: 168px;
+  transform: none;
   z-index: 1;
   display: flex;
   align-items: center;

@@ -39,12 +39,29 @@ function makeGlow(): THREE.Texture {
   return tex;
 }
 
-function ringMaterial(): THREE.ShaderMaterial {
+const RING_INNER = 1.15;
+const RING_OUTER = 2.34;
+
+const RIM: Record<PlanetId, string> = {
+  mercury: "#d5d0c8",
+  venus: "#ffe6b0",
+  mars: "#f0a070",
+  jupiter: "#f3d7b0",
+  saturn: "#f6e0b8",
+  uranus: "#d8fff6",
+  neptune: "#9ec8ff",
+};
+
+function ringMaterial(fallback: THREE.Texture): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     side: THREE.DoubleSide,
     depthWrite: false,
-    uniforms: { sunDir: { value: new THREE.Vector3(1, 0, 0) } },
+    uniforms: {
+      sunDir: { value: new THREE.Vector3(1, 0, 0) },
+      ringMap: { value: fallback },
+      hasRingMap: { value: 0 },
+    },
     vertexShader: `
       varying vec3 vPos;
       varying vec3 vNormalW;
@@ -58,20 +75,25 @@ function ringMaterial(): THREE.ShaderMaterial {
       varying vec3 vPos;
       varying vec3 vNormalW;
       uniform vec3 sunDir;
+      uniform sampler2D ringMap;
+      uniform float hasRingMap;
       void main() {
         float r = length(vPos.xy);
+        float u = clamp((r - ${RING_INNER.toFixed(2)}) / ${(RING_OUTER - RING_INNER).toFixed(2)}, 0.0, 1.0);
+        vec4 tex = texture2D(ringMap, vec2(u, 0.5));
         float alpha = 0.0;
         vec3 col = vec3(0.86, 0.76, 0.56);
-        if (r >= 1.236 && r < 1.53) { alpha = 0.28; col = vec3(0.62, 0.52, 0.38); }
+        if (hasRingMap > 0.5) {
+          col = tex.rgb;
+          alpha = tex.a;
+        } else if (r >= 1.236 && r < 1.53) { alpha = 0.28; col = vec3(0.62, 0.52, 0.38); }
         else if (r >= 1.53 && r < 1.95) { alpha = 0.82; col = vec3(0.93, 0.82, 0.60); }
         else if (r >= 1.95 && r < 2.025) { alpha = 0.05; col = vec3(0.25, 0.2, 0.14); }
         else if (r >= 2.025 && r <= 2.29) { alpha = 0.58; col = vec3(0.84, 0.75, 0.55); }
-        if (abs(r - 2.215) < 0.012) alpha = 0.04;
-        float streak = 0.9 + 0.1 * sin(r * 90.0);
         float ndl = abs(dot(normalize(vNormalW), normalize(sunDir)));
-        float light = 0.22 + 0.78 * ndl;
+        float light = 0.28 + 0.72 * ndl;
         if (alpha < 0.02) discard;
-        gl_FragColor = vec4(col * light * streak, alpha);
+        gl_FragColor = vec4(col * light, alpha);
       }
     `,
   });
@@ -98,8 +120,18 @@ export class PlanetStage {
   private readonly sun: THREE.DirectionalLight;
   private readonly glow: THREE.Sprite;
   private readonly textures = new Map<PlanetId, THREE.CanvasTexture>();
+  private readonly photos = new Map<PlanetId, THREE.Texture>();
+  private readonly bumps = new Map<PlanetId, THREE.Texture>();
+  private readonly loading = new Set<string>();
+  private readonly loader = new THREE.TextureLoader();
   private readonly moonGeo = new THREE.SphereGeometry(1, 24, 16);
   private readonly shadowGeo = new THREE.CircleGeometry(1, 24);
+  private readonly blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  private readonly limbUniform = { value: 0.45 };
+  private readonly sunLocalUniform = { value: new THREE.Vector3(1, 0, 0) };
+  private readonly ringShadowUniform = { value: 0 };
+  private readonly ringMapUniform = { value: null as THREE.Texture | null };
+  private atmosphere: THREE.Mesh;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -138,11 +170,78 @@ export class PlanetStage {
     this.glow.scale.set(16, 16, 1);
     this.glow.renderOrder = -1;
     this.scene.add(this.glow);
+    this.blank.needsUpdate = true;
+    this.blank.colorSpace = THREE.NoColorSpace;
+    this.ringMapUniform.value = this.blank;
     this.bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
-    this.body = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), this.bodyMat);
+    this.bodyMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uLimb = this.limbUniform;
+      shader.uniforms.uSunLocal = this.sunLocalUniform;
+      shader.uniforms.uRingShadow = this.ringShadowUniform;
+      shader.uniforms.uRingMap = this.ringMapUniform;
+      this.bodyMat.userData.shader = shader;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLocalPos = position;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;\nuniform float uLimb;\nuniform vec3 uSunLocal;\nuniform float uRingShadow;\nuniform sampler2D uRingMap;")
+        .replace(
+          "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
+          `vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+           float mu = saturate(dot(normalize(normal), normalize(geometryViewDir)));
+           outgoingLight *= mix(0.42, 1.0, pow(mu, uLimb));
+           if (uRingShadow > 0.5 && abs(uSunLocal.y) > 1e-4) {
+             float t = -vLocalPos.y / uSunLocal.y;
+             if (t > 0.0) {
+               vec3 hit = vLocalPos + uSunLocal * t;
+               float rr = length(hit.xz);
+               float u = (rr - ${RING_INNER.toFixed(2)}) / ${(RING_OUTER - RING_INNER).toFixed(2)};
+               if (u > 0.0 && u < 1.0) {
+                 float a = texture2D(uRingMap, vec2(u, 0.5)).a;
+                 outgoingLight *= 1.0 - 0.78 * a;
+               }
+             }
+           }`,
+        );
+    };
+    this.body = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), this.bodyMat);
     this.group.add(this.body);
-    this.ringMat = ringMaterial();
-    this.rings = new THREE.Mesh(new THREE.RingGeometry(1.22, 2.3, 160, 1), this.ringMat);
+    const atmosMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      uniforms: {
+        glow: { value: new THREE.Color("#f3d7b0") },
+        strength: { value: 0.35 },
+      },
+      vertexShader: `
+        varying vec3 vNormalW;
+        varying vec3 vWorld;
+        void main() {
+          vec4 wpos = modelMatrix * vec4(position, 1.0);
+          vWorld = wpos.xyz;
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wpos;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vNormalW;
+        varying vec3 vWorld;
+        uniform vec3 glow;
+        uniform float strength;
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorld);
+          float fres = pow(1.0 - max(dot(normalize(vNormalW), viewDir), 0.0), 2.6);
+          gl_FragColor = vec4(glow, fres * strength);
+        }
+      `,
+    });
+    this.atmosphere = new THREE.Mesh(new THREE.SphereGeometry(1.02, 96, 64), atmosMat);
+    this.atmosphere.renderOrder = 2;
+    this.group.add(this.atmosphere);
+    this.ringMat = ringMaterial(this.blank);
+    this.ringMat.uniforms.ringMap = this.ringMapUniform;
+    this.rings = new THREE.Mesh(new THREE.RingGeometry(RING_INNER, RING_OUTER, 192, 4), this.ringMat);
     this.rings.rotation.x = -Math.PI / 2;
     this.rings.renderOrder = 1;
     this.group.add(this.rings);
@@ -156,9 +255,68 @@ export class PlanetStage {
     if (cached) return cached;
     const tex = new THREE.CanvasTexture(planetTexture(id));
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
     this.textures.set(id, tex);
     return tex;
+  }
+
+  private prep(tex: THREE.Texture, srgb: boolean): void {
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+  }
+
+  private requestMaps(id: PlanetId): void {
+    const colorKey = `color:${id}`;
+    if (!this.photos.has(id) && !this.loading.has(colorKey)) {
+      this.loading.add(colorKey);
+      this.loader.load(
+        `/textures/${id}.jpg`,
+        (tex) => {
+          this.prep(tex, true);
+          this.photos.set(id, tex);
+        },
+        undefined,
+        () => {
+          this.loading.delete(colorKey);
+        },
+      );
+    }
+    if ((id === "mars" || id === "mercury") && !this.bumps.has(id) && !this.loading.has(`bump:${id}`)) {
+      const key = `bump:${id}`;
+      this.loading.add(key);
+      this.loader.load(
+        `/textures/${id}_bump.jpg`,
+        (tex) => {
+          this.prep(tex, false);
+          this.bumps.set(id, tex);
+        },
+        undefined,
+        () => {
+          this.loading.delete(key);
+        },
+      );
+    }
+    if (this.ringMat.uniforms.hasRingMap.value === 0 && !this.loading.has("ring")) {
+      this.loading.add("ring");
+      this.loader.load(
+        "/textures/saturn_ring_alpha.png",
+        (tex) => {
+          this.prep(tex, true);
+          this.ringMapUniform.value = tex;
+          this.ringMat.uniforms.hasRingMap.value = 1;
+        },
+        undefined,
+        () => {
+          this.loading.delete("ring");
+        },
+      );
+    }
   }
 
   private ensureMoons(count: number): void {
@@ -214,8 +372,19 @@ export class PlanetStage {
     this.group.matrix.setPosition(0, 0, 0);
     this.group.matrixAutoUpdate = false;
     this.group.updateMatrixWorld(true);
-    this.bodyMat.map = this.texture(snap.id);
-    this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.94 : 0.72;
+    this.requestMaps(snap.id);
+    this.bodyMat.map = this.photos.get(snap.id) ?? this.texture(snap.id);
+    this.bodyMat.bumpMap = this.bumps.get(snap.id) ?? null;
+    this.bodyMat.bumpScale = snap.id === "mars" ? 0.07 : snap.id === "mercury" ? 0.14 : 0;
+    this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.88 : snap.id === "venus" ? 0.5 : 0.66;
+    this.limbUniform.value = snap.id === "mercury" ? 0.3 : snap.id === "mars" ? 0.42 : 0.58;
+    this.ringShadowUniform.value = snap.id === "saturn" ? 1 : 0;
+    const sunLocal = sunDir.clone().transformDirection(this.group.matrixWorld.clone().invert());
+    this.sunLocalUniform.value.copy(sunLocal);
+    const atmos = this.atmosphere.material as THREE.ShaderMaterial;
+    (atmos.uniforms.glow.value as THREE.Color).set(RIM[snap.id]);
+    atmos.uniforms.strength.value =
+      snap.id === "venus" ? 0.62 : snap.id === "mercury" ? 0.08 : snap.id === "mars" ? 0.28 : 0.4;
     this.bodyMat.needsUpdate = true;
     this.rings.visible = snap.id === "saturn";
     const radiusAu = p.radiusKm / AU_KM;
