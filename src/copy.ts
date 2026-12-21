@@ -92,17 +92,26 @@ function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-export function highlightRows(s: PlanetSnapshot, timeZone: string): { k: string; v: string; sub?: string }[] {
-  const rows: { k: string; v: string; sub?: string }[] = [];
+export interface Highlight {
+  id: string;
+  k: string;
+  v: string;
+  sub?: string;
+}
+
+export function highlightRows(s: PlanetSnapshot, timeZone: string): Highlight[] {
+  const rows: Highlight[] = [];
   if (s.id === "jupiter") {
     const grs = formatWhen(s.grsTransit, timeZone);
     rows.push({
+      id: "grs",
       k: "Great Red Spot",
       v: grs ? grs.local : "—",
       sub: grs ? `${grs.ut} · next central-meridian transit` : undefined,
     });
     const ev = s.moonEvent ? formatWhen(s.moonEvent.time, timeZone) : null;
     rows.push({
+      id: "moonevent",
       k: "Moon event",
       v: s.moonEvent ? s.moonEvent.text : "None in the next 36 hours",
       sub: ev ? `${ev.local} · ${ev.ut}` : undefined,
@@ -110,24 +119,28 @@ export function highlightRows(s: PlanetSnapshot, timeZone: string): { k: string;
   } else if (s.id === "saturn" && s.ringTiltDeg != null) {
     const face = s.ringFace === "edge" ? "edge-on" : `${s.ringFace} face`;
     rows.push({
+      id: "ringtilt",
       k: "Ring tilt",
       v: `${Math.abs(s.ringTiltDeg).toFixed(1)}° · ${face}`,
     });
     rows.push({
+      id: "ringspan",
       k: "Ring span",
       v: s.ringSpanArcsec != null ? `${s.ringSpanArcsec.toFixed(1)}″` : "—",
     });
   } else if (s.id === "mars") {
-    rows.push({ k: "Apparent diameter", v: `${s.angularDiameterArcsec.toFixed(1)}″` });
+    rows.push({ id: "diameter", k: "Apparent diameter", v: `${s.angularDiameterArcsec.toFixed(1)}″` });
     rows.push({
+      id: "opposition",
       k: "Next opposition",
       v: s.daysToOpposition != null ? `${Math.round(s.daysToOpposition)} days` : "—",
     });
   } else if (s.id === "mercury" || s.id === "venus") {
     const sky = s.visibility === "morning" ? "Morning sky" : "Evening sky";
-    rows.push({ k: "Sky", v: `${sky} · ${Math.round(s.elongationDeg)}° elongation` });
+    rows.push({ id: "sky", k: "Sky", v: `${sky} · ${Math.round(s.elongationDeg)}° elongation` });
     if (s.daysToMaxElongation != null && s.maxElongationKind) {
       rows.push({
+        id: "greatest",
         k: "Greatest elongation",
         v: `${s.maxElongationKind} in ${Math.round(s.daysToMaxElongation)} days`,
         sub: s.maxElongationDeg != null ? `${s.maxElongationDeg.toFixed(0)}° from the Sun` : undefined,
@@ -135,9 +148,17 @@ export function highlightRows(s: PlanetSnapshot, timeZone: string): { k: string;
     }
   } else {
     rows.push({
+      id: "finder",
       k: "Finder",
       v: `Magnitude ${formatMag(s.magnitude)} · ${s.angularDiameterArcsec.toFixed(1)}″`,
       sub: "Star-like at low power. Match the altitude and azimuth, then increase magnification.",
+    });
+  }
+  if (s.id !== "mars" && s.id !== "mercury" && s.id !== "venus" && s.daysToOpposition != null) {
+    rows.push({
+      id: "opposition",
+      k: "Next opposition",
+      v: `${Math.round(s.daysToOpposition)} days`,
     });
   }
   return rows;

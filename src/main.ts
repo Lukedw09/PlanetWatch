@@ -1,13 +1,16 @@
+import { leaderLine } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
-import { drawDial, drawOrbit, updateDistance } from "./diagrams";
+import { drawDial, drawMoonBar, drawOrbit, poleAngle, updateDistance } from "./diagrams";
 import {
   DEFAULT_LOCATION,
   PLANETS,
   bestPlanetTonight,
   compass,
   formatAlt,
+  formatLightTime,
   formatMag,
   formatWhen,
+  lightTimeSeconds,
   makeObserver,
   planetSnapshot,
   quickLook,
@@ -17,11 +20,13 @@ import {
   type PlanetSnapshot,
   type SeeLevel,
 } from "./ephemeris";
+import { popupCopy } from "./explain";
 import { drawPlanetIcon, setLiveFavicon } from "./icons";
+import { leftColumnLayout, type Box } from "./layout";
+import { clampPlayOffset, formatOffset, scrubHoursFor } from "./playback";
 import { PlanetStage } from "./scene";
 import { fetchWeather, formatTemps, weatherName, weatherSvg, type Weather } from "./weather";
 
-const MAX_OFFSET = 8784 * 3600000;
 const state = {
   planet: "jupiter" as PlanetId,
   offsetMs: 0,
@@ -73,24 +78,16 @@ function layoutMode(): "desktop" | "mobile" {
 }
 
 function clampOffset(): void {
-  state.offsetMs = Math.max(-MAX_OFFSET, Math.min(MAX_OFFSET, state.offsetMs));
+  state.offsetMs = clampPlayOffset(state.offsetMs);
 }
 
-function formatOffset(ms: number): string {
-  if (Math.abs(ms) < 30_000) return "now";
-  const sign = ms < 0 ? "−" : "+";
-  const a = Math.abs(ms);
-  const days = Math.floor(a / 86400000);
-  const hours = Math.floor((a % 86400000) / 3600000);
-  const mins = Math.floor((a % 3600000) / 60000);
-  if (days > 0) return `${sign}${days}d ${hours}h`;
-  if (hours > 0) return `${sign}${hours}h ${mins}m`;
-  return `${sign}${mins}m`;
-}
+let writingScrub = false;
 
 function syncChrome(): void {
   const scrub = $<HTMLInputElement>("#scrub");
-  scrub.value = String(Math.round(state.offsetMs / 3600000));
+  writingScrub = true;
+  scrub.value = String(Math.round(scrubHoursFor(state.offsetMs)));
+  writingScrub = false;
   const live = $("#live-flag");
   const on = !state.playing && Math.abs(state.offsetMs) < 2000;
   live.classList.toggle("on", on);
@@ -169,58 +166,127 @@ function paintMenu(): void {
   }
 }
 
-function row(k: string, value: string, sub?: string): string {
-  return `<div class="row"><div class="k">${k}</div><div class="v">${value}${sub ? `<span class="ut">${sub}</span>` : ""}</div></div>`;
+function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    if (ch === "&") return "&amp;";
+    if (ch === "<") return "&lt;";
+    if (ch === ">") return "&gt;";
+    if (ch === '"') return "&quot;";
+    return "&#39;";
+  });
 }
 
-function whenRow(k: string, date: Date | null): string {
-  const formatted = formatWhen(date, state.zone);
-  if (!formatted) return row(k, "—");
-  return row(k, formatted.local, formatted.ut);
+function row(id: string, k: string): string {
+  return `<div class="row"><div class="k">${esc(k)}</div><button type="button" class="v" data-id="${id}" data-value=""><span class="num" data-live="${id}"></span><span class="ut" data-live="${id}-sub"></span></button></div>`;
 }
 
-function paintReadout(snap: PlanetSnapshot): void {
-  const box = $("#readout");
-  const cloud = state.weather?.ok
-    ? `${Math.round(state.weather.cloud)}% cloud cover · ${weatherName(state.weather.code, state.weather.cloud)}`
-    : state.weather
-      ? "Cloud cover unavailable"
-      : "Checking the sky…";
-  const sentence = seeingSentence(state.see, snap, state.zone);
-  const highlights = highlightRows(snap, state.zone)
-    .map((h) => row(h.k, h.v, h.sub))
-    .join("");
-  const az = `${Math.round(snap.azimuthDeg)}° ${compass(snap.azimuthDeg)}`;
-  box.innerHTML = `
-    <h2>${snap.name}</h2>
-    <div class="row"><div class="k">Visibility</div><div class="v"><span class="badge">${snap.badge}</span></div></div>
-    <p class="cloud-line">${cloud}</p>
+function setText(el: Element | null, text: string): void {
+  if (!el || el.textContent === text) return;
+  el.textContent = text;
+}
+
+/** Write one readout value in place. Skips the write when the glyphs have not changed. */
+function setLive(id: string, value: string, sub?: string): void {
+  document.querySelectorAll<HTMLElement>(`#readout [data-live="${id}"]`).forEach((node) => setText(node, value));
+  const button = document.querySelector<HTMLButtonElement>(`#readout button[data-id="${id}"]`);
+  if (button && button.dataset.value !== value) button.dataset.value = value;
+  if (sub !== undefined) {
+    document.querySelectorAll<HTMLElement>(`#readout [data-live="${id}-sub"]`).forEach((node) => setText(node, sub));
+  }
+  const dialog = document.querySelector<HTMLDialogElement>("#explain");
+  if (explainId === id && dialog?.open) setText($("#explain-title"), value);
+}
+
+function poleText(snap: PlanetSnapshot): string {
+  const pa = ((poleAngle(snap.north, snap.toEarth) * 180) / Math.PI + 360) % 360;
+  const sub = snap.subLatDeg;
+  return `${pa.toFixed(0)}° · sub-Earth ${sub >= 0 ? "+" : ""}${sub.toFixed(1)}°`;
+}
+
+function cloudText(): string {
+  if (state.weather?.ok) {
+    return `${Math.round(state.weather.cloud)}% cloud cover · ${weatherName(state.weather.code, state.weather.cloud)}`;
+  }
+  if (state.weather) return "Cloud cover unavailable";
+  return "Checking the sky…";
+}
+
+let readoutKey = "";
+
+function mountReadout(snap: PlanetSnapshot): void {
+  const key = `${snap.id}:${highlightRows(snap, state.zone).map((h) => h.id).join(",")}`;
+  if (key === readoutKey && $("#readout [data-live='altitude']")) return;
+  readoutKey = key;
+  const open = explainId;
+  const highlights = highlightRows(snap, state.zone).map((h) => row(h.id, h.k)).join("");
+  $("#readout").innerHTML = `
+    <h2>${esc(snap.name)}</h2>
+    <div class="row"><div class="k">Visibility</div><button type="button" class="v" data-id="visibility" data-value=""><span class="badge" data-live="visibility"></span></button></div>
+    <p class="cloud-line" data-live="cloud"></p>
     <div class="k">What you'll see</div>
     <div class="see-toggle" role="group" aria-label="What you'll see">
       <button type="button" data-see="eye" aria-pressed="${state.see === "eye"}">Naked eye</button>
       <button type="button" data-see="bino" aria-pressed="${state.see === "bino"}">Binoculars</button>
       <button type="button" data-see="scope" aria-pressed="${state.see === "scope"}">Telescope</button>
     </div>
-    <p class="see-text">${sentence}</p>
-    ${row("Altitude", formatAlt(snap.altitudeDeg))}
-    ${row("Azimuth", az)}
-    ${whenRow("Rise", snap.rise)}
-    ${whenRow("Highest", snap.transit)}
-    ${whenRow("Set", snap.set)}
-    ${whenRow("Best hour", snap.best)}
-    ${row("Magnitude", formatMag(snap.magnitude))}
-    ${row("Angular diameter", `${snap.angularDiameterArcsec.toFixed(1)}″`)}
-    ${row("Illumination", `${Math.round(snap.illuminationPct)}%`)}
-    ${row("Distance", `${snap.distanceAu.toFixed(2)} AU`, `${(snap.distanceKm / 1e6).toFixed(1)} million km`)}
-    ${row("Elongation", `${Math.round(snap.elongationDeg)}°`, snap.visibility === "morning" || snap.visibility === "evening" ? `${snap.visibility} sky` : undefined)}
+    <p class="see-text" data-live="seeing"></p>
+    ${row("altitude", "Altitude")}
+    ${row("azimuth", "Azimuth")}
+    ${row("rise", "Rise")}
+    ${row("transit", "Highest")}
+    ${row("set", "Set")}
+    ${row("best", "Best hour")}
+    ${row("magnitude", "Magnitude")}
+    ${row("diameter", "Angular diameter")}
+    ${row("illumination", "Illumination")}
+    ${row("pole", "Pole tilt")}
+    ${row("distance", "Distance")}
+    ${row("lighttime", "Light time")}
+    ${row("elongation", "Elongation")}
     ${highlights}
   `;
-  box.querySelectorAll<HTMLButtonElement>("[data-see]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.see = btn.dataset.see as SeeLevel;
-      if (detail) paintReadout(detail);
-    });
-  });
+  if (!open) return;
+  const again = document.querySelector<HTMLButtonElement>(`#readout button[data-id="${open}"]`);
+  if (again) explainAnchor = again;
+  else $<HTMLDialogElement>("#explain").close();
+}
+
+/** Numbers that move with the clock. Touches text nodes only. */
+function paintFast(snap: PlanetSnapshot): void {
+  if (!$("#readout [data-live='altitude']")) return;
+  setLive("visibility", snap.badge);
+  setLive("altitude", formatAlt(snap.altitudeDeg));
+  setLive("azimuth", `${Math.round(snap.azimuthDeg)}° ${compass(snap.azimuthDeg)}`);
+  setLive("magnitude", formatMag(snap.magnitude));
+  setLive("diameter", `${snap.angularDiameterArcsec.toFixed(1)}″`);
+  setLive("illumination", `${Math.round(snap.illuminationPct)}%`);
+  setLive("pole", poleText(snap));
+  const million = snap.distanceKm / 1e6;
+  setLive(
+    "distance",
+    `${snap.distanceAu.toFixed(2)} AU`,
+    `${million >= 100 ? million.toFixed(0) : million.toFixed(1)} million km`,
+  );
+  setLive("lighttime", formatLightTime(lightTimeSeconds(snap.distanceKm)));
+  const sky = snap.visibility === "morning" || snap.visibility === "evening" ? `${snap.visibility} sky` : "";
+  setLive("elongation", `${Math.round(snap.elongationDeg)}°`, sky);
+  setLive("seeing", seeingSentence(state.see, snap, state.zone));
+}
+
+/** Rise, transit, and event searches. The nodes already exist. */
+function paintSlow(snap: PlanetSnapshot): void {
+  if (!$("#readout [data-live='rise']")) return;
+  for (const [id, date] of [
+    ["rise", snap.rise],
+    ["transit", snap.transit],
+    ["set", snap.set],
+    ["best", snap.best],
+  ] as const) {
+    const formatted = formatWhen(date, state.zone);
+    setLive(id, formatted ? formatted.local : "—", formatted ? formatted.ut : "");
+  }
+  for (const row of highlightRows(snap, state.zone)) setLive(row.id, row.v, row.sub ?? "");
+  setText(document.querySelector("#readout [data-live='cloud']"), cloudText());
 }
 
 function paintLabels(): void {
@@ -230,10 +296,119 @@ function paintLabels(): void {
     .join("");
 }
 
+function hasEvent(snap: PlanetSnapshot): boolean {
+  return snap.daysToOpposition != null || (snap.daysToMaxElongation != null && snap.maxElongationKind != null);
+}
+
+function eventCopy(snap: PlanetSnapshot): { title: string; sub: string } | null {
+  if (snap.daysToOpposition != null) {
+    return { title: `Opposition in ${Math.round(snap.daysToOpposition)} days`, sub: "closest & brightest" };
+  }
+  if (snap.daysToMaxElongation != null && snap.maxElongationKind) {
+    return {
+      title: `Greatest ${snap.maxElongationKind} elongation in ${Math.round(snap.daysToMaxElongation)} days`,
+      sub: "widest angle from the Sun",
+    };
+  }
+  return null;
+}
+
+const placed = new Set<HTMLElement>();
+
+function place(el: HTMLElement, box: Box, origin: Box): void {
+  el.style.position = "absolute";
+  el.style.left = `${box.x - origin.x}px`;
+  el.style.top = `${box.y - origin.y}px`;
+  el.style.width = `${box.w}px`;
+  el.style.height = `${box.h}px`;
+  el.style.right = "auto";
+  el.style.bottom = "auto";
+  el.style.transform = "none";
+  el.style.margin = "0";
+  el.style.display = box.h > 0 && box.w > 0 ? "" : "none";
+  placed.add(el);
+}
+
+function clearPlaces(): void {
+  for (const el of placed) {
+    el.style.position = "";
+    el.style.left = "";
+    el.style.top = "";
+    el.style.width = "";
+    el.style.height = "";
+    el.style.right = "";
+    el.style.bottom = "";
+    el.style.transform = "";
+    el.style.margin = "";
+    el.style.display = "";
+  }
+  const col = $<HTMLElement>("#left-col");
+  col.style.left = "";
+  col.style.top = "";
+  col.style.width = "";
+  col.style.height = "";
+}
+
+let layoutKey = "";
+
+function applyLayout(snap: PlanetSnapshot): void {
+  const mobile = layoutMode() === "mobile";
+  const key = `${window.innerWidth}x${window.innerHeight}:${mobile}:${snap.moons.length > 0}:${hasEvent(snap)}`;
+  if (key === layoutKey) return;
+  layoutKey = key;
+  if (mobile) {
+    clearPlaces();
+    return;
+  }
+  const plan = leftColumnLayout(window.innerWidth, window.innerHeight, {
+    hasEvent: hasEvent(snap),
+    hasMoons: snap.moons.length > 0,
+  });
+  const col = $<HTMLElement>("#left-col");
+  col.style.left = `${plan.column.x}px`;
+  col.style.top = `${plan.column.y}px`;
+  col.style.width = `${plan.column.w}px`;
+  col.style.height = `${plan.column.h}px`;
+  place($("#orbit"), plan.orbit, plan.column);
+  place($("#distance"), plan.distance, plan.column);
+  place($("#event"), plan.event, plan.column);
+  place($("#moons-canvas"), plan.moons, plan.column);
+  place($("#dial"), plan.dial, plan.column);
+}
+
+function paintLive(snap: PlanetSnapshot): void {
+  applyLayout(snap);
+  const mobile = layoutMode() === "mobile";
+  updateDistance(snap);
+  const orbit = $<HTMLCanvasElement>("#orbit-canvas");
+  const dial = $<HTMLCanvasElement>("#dial-2d");
+  const moons = $<HTMLCanvasElement>("#moons-canvas");
+  if (orbit.clientWidth > 0) drawOrbit(orbit, snap, state.location, { caption: mobile });
+  if (dial.clientWidth > 0) drawDial(dial, snap, mobile ? "stacked" : "compass");
+  if (!mobile && moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap);
+  const copy = eventCopy(snap);
+  const title = $<HTMLElement>("#event-title");
+  const sub = $<HTMLElement>("#event-sub");
+  setText(title, copy ? copy.title : "");
+  setText(sub, copy ? copy.sub : "");
+}
+
+let lastSlowDay = "";
+
+function simDayKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
 function refreshDetail(force = false): void {
   const now = performance.now();
-  if (!force && detail && now - lastDetail < 450) return;
+  const day = simDayKey(simDate());
+  const dayChanged = day !== lastSlowDay;
+  if (!force && detail) {
+    if (!dayChanged && (state.playing || now - lastDetail < 5000)) return;
+    if (dayChanged && now - lastDetail < 500) return;
+  }
   lastDetail = now;
+  lastSlowDay = day;
   detail = planetSnapshot(state.planet, simDate(), observer(), {
     night: true,
     events: state.planet === "jupiter",
@@ -246,15 +421,72 @@ function refreshDetail(force = false): void {
   document.title = `${detail.name} · PlanetWatch`;
   document.body.dataset.planet = detail.id;
   setLiveFavicon(detail);
-  paintReadout(detail);
-  updateDistance(detail);
-  const orbit = $<HTMLCanvasElement>("#orbit-canvas");
-  const dial = $<HTMLCanvasElement>("#dial-2d");
-  if (orbit.clientWidth > 0) drawOrbit(orbit, detail, state.location);
-  if (dial.clientWidth > 0) drawDial(dial, detail);
+  mountReadout(detail);
+  paintSlow(detail);
+  paintFast(detail);
   paintMenu();
   const status = $<HTMLElement>("#status");
   status.hidden = true;
+}
+
+let explainId: string | null = null;
+let explainAnchor: HTMLElement | null = null;
+
+function boxOf(el: HTMLElement): Box {
+  const rect = el.getBoundingClientRect();
+  return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+}
+
+function placeCard(anchor: HTMLElement): void {
+  const card = $<HTMLElement>("#explain-card");
+  const rect = anchor.getBoundingClientRect();
+  const width = Math.min(340, window.innerWidth - 28);
+  card.style.width = `${width}px`;
+  let left = rect.left - width - 28;
+  if (left < 12) left = Math.min(window.innerWidth - width - 12, rect.right + 18);
+  card.style.left = `${Math.max(12, left)}px`;
+  const height = card.offsetHeight || 240;
+  const top = Math.max(12, Math.min(rect.top - 8, window.innerHeight - height - 12));
+  card.style.top = `${top}px`;
+}
+
+function paintLeader(): void {
+  const dialog = $<HTMLDialogElement>("#explain");
+  const leader = $<SVGSVGElement>("#explain-leader");
+  leader.replaceChildren();
+  if (!dialog.open || !explainAnchor) return;
+  const card = $<HTMLElement>("#explain-card");
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  leader.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  leader.setAttribute("width", String(width));
+  leader.setAttribute("height", String(height));
+  const line = leaderLine(boxOf(explainAnchor), boxOf(card));
+  if (!line) return;
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  path.setAttribute("x1", String(line.x1));
+  path.setAttribute("y1", String(line.y1));
+  path.setAttribute("x2", String(line.x2));
+  path.setAttribute("y2", String(line.y2));
+  leader.append(path);
+}
+
+function showExplain(id: string, value: string, source: HTMLElement): void {
+  explainId = id;
+  explainAnchor = source;
+  const copy = popupCopy(id, value, state.location.name, detail?.name ?? "The planet");
+  $<HTMLElement>("#explain-kicker").textContent = copy.subtitle;
+  $<HTMLElement>("#explain-title").textContent = copy.title;
+  $<HTMLElement>("#explain-body").textContent = copy.body;
+  const dialog = $<HTMLDialogElement>("#explain");
+  if (!dialog.open) dialog.show();
+  placeCard(source);
+  paintLeader();
+  requestAnimationFrame(() => {
+    if (!explainAnchor) return;
+    placeCard(explainAnchor);
+    paintLeader();
+  });
 }
 
 function frame(now: number): void {
@@ -280,6 +512,8 @@ function frame(now: number): void {
   const rect = canvas.getBoundingClientRect();
   stage.render(pose, rect.width, rect.height, layoutMode());
   paintLabels();
+  paintLive(pose);
+  paintFast(pose);
   refreshDetail(false);
   requestAnimationFrame(frame);
 }
@@ -318,7 +552,8 @@ async function loadWeather(): Promise<void> {
   state.weather = result;
   if (result.ok) state.zone = result.timezone;
   if (detail) {
-    paintReadout(detail);
+    paintSlow(detail);
+    paintFast(detail);
     paintMenu();
   }
 }
@@ -329,7 +564,43 @@ function wire(): void {
   $(".mw-close").addEventListener("click", closeMenu);
   $(".mw-backdrop").addEventListener("click", closeMenu);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$<HTMLElement>("#drawer").hidden) closeMenu();
+    if (event.key !== "Escape") return;
+    if (dialog.open) {
+      dialog.close();
+      return;
+    }
+    if (!$<HTMLElement>("#drawer").hidden) closeMenu();
+  });
+  document.addEventListener("mousedown", (event) => {
+    if (!dialog.open) return;
+    const target = event.target as HTMLElement;
+    if ($("#explain-card").contains(target)) return;
+    if (target.closest("#readout button[data-id]")) return;
+    dialog.close();
+  });
+  $("#readout").addEventListener("click", (event) => {
+    const see = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-see]");
+    if (see?.dataset.see) {
+      state.see = see.dataset.see as SeeLevel;
+      document.querySelectorAll<HTMLButtonElement>("#readout [data-see]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn === see));
+      });
+      if (detail) paintFast(detail);
+      return;
+    }
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-id]");
+    if (!button?.dataset.id) return;
+    showExplain(button.dataset.id, button.dataset.value ?? button.textContent ?? "", button);
+  });
+  const dialog = $<HTMLDialogElement>("#explain");
+  $("#explain-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    explainId = null;
+    explainAnchor = null;
+    $<SVGSVGElement>("#explain-leader").replaceChildren();
   });
   $("#tabs").addEventListener("click", (event) => {
     const btn = (event.target as HTMLElement).closest("button");
@@ -365,6 +636,7 @@ function wire(): void {
     });
   });
   $<HTMLInputElement>("#scrub").addEventListener("input", (event) => {
+    if (writingScrub) return;
     state.playing = false;
     state.offsetMs = Number((event.target as HTMLInputElement).value) * 3600000;
     syncChrome();
@@ -396,7 +668,15 @@ function wire(): void {
       { enableHighAccuracy: false, maximumAge: 600_000, timeout: 8000 },
     );
   });
-  window.addEventListener("resize", () => refreshDetail(true));
+  window.addEventListener("resize", () => {
+    layoutKey = "";
+    if (detail) applyLayout(detail);
+    refreshDetail(true);
+    if (dialog.open && explainAnchor) {
+      placeCard(explainAnchor);
+      paintLeader();
+    }
+  });
 }
 
 function nudge(ms: number): void {

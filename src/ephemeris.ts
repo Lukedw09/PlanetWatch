@@ -395,10 +395,10 @@ export function iauSubEarthLongitude(id: PlanetId, date: Date, toEarth: Vec3): n
 }
 
 const GALILEAN = [
-  { key: "io" as const, name: "Io", color: "#f4e3b0", radiusKm: 1821.6 },
-  { key: "europa" as const, name: "Europa", color: "#e7eef2", radiusKm: 1560.8 },
-  { key: "ganymede" as const, name: "Ganymede", color: "#c8b59a", radiusKm: 2634.1 },
-  { key: "callisto" as const, name: "Callisto", color: "#8d847c", radiusKm: 2410.3 },
+  { key: "io" as const, name: "Io", color: "#e2a33a", radiusKm: 1821.6 },
+  { key: "europa" as const, name: "Europa", color: "#f4f7fb", radiusKm: 1560.8 },
+  { key: "ganymede" as const, name: "Ganymede", color: "#b7a48a", radiusKm: 2634.1 },
+  { key: "callisto" as const, name: "Callisto", color: "#6e655c", radiusKm: 2410.3 },
 ];
 
 function shadowPoint(moon: Vec3, toSun: Vec3, radiusAu: number): Vec3 | null {
@@ -449,16 +449,16 @@ export function galileanMoons(date: Date, north: Vec3, toEarth: Vec3, toSun: Vec
 }
 
 const SATURN_MOONS = [
-  { name: "Tethys", aKm: 295000, periodDays: 1.887802, L0: 335.3, color: "#e6e0d2", radiusKm: 531 },
-  { name: "Dione", aKm: 377700, periodDays: 2.736916, L0: 328.0, color: "#efe8dc", radiusKm: 561 },
-  { name: "Rhea", aKm: 527200, periodDays: 4.517503, L0: 75.8, color: "#e4e0d8", radiusKm: 764 },
-  { name: "Titan", aKm: 1221900, periodDays: 15.945448, L0: 90.0, color: "#e2b15c", radiusKm: 2575 },
+  { name: "Tethys", aKm: 295000, periodDays: 1.887802, L0: 335.3, color: "#f7f4ee", radiusKm: 531 },
+  { name: "Dione", aKm: 377700, periodDays: 2.736916, L0: 328.0, color: "#e7e2d8", radiusKm: 561 },
+  { name: "Rhea", aKm: 527200, periodDays: 4.517503, L0: 75.8, color: "#d4cdc2", radiusKm: 764 },
+  { name: "Titan", aKm: 1221900, periodDays: 15.945448, L0: 90.0, color: "#e2a84a", radiusKm: 2575 },
 ];
 
 const MARS_RADIUS_KM = 3396.2;
 const MARS_MOONS = [
-  { name: "Phobos", radii: 2.76, periodHours: 7.6538, L0: 48, color: "#c4a882", radiusKm: 11.1 },
-  { name: "Deimos", radii: 6.92, periodHours: 30.312, L0: 196, color: "#d8d0c4", radiusKm: 6.2 },
+  { name: "Phobos", radii: 2.76, periodHours: 7.6538, L0: 48, color: "#4a433c", radiusKm: 11.1 },
+  { name: "Deimos", radii: 6.92, periodHours: 30.312, L0: 196, color: "#8a8074", radiusKm: 6.2 },
 ];
 
 /**
@@ -659,17 +659,43 @@ function scanBest(body: Body, start: Date, observer: Observer): Date | null {
 
 function upcomingElongation(id: PlanetId, date: Date): { days: number; deg: number; kind: "eastern" | "western" } | null {
   if (id !== "mercury" && id !== "venus") return null;
-  const ev = SearchMaxElongation(profile(id).body, date);
-  const days = (ev.time.date.getTime() - date.getTime()) / 86400000;
-  const kind = ev.visibility === "morning" ? "western" : "eastern";
-  return { days, deg: ev.elongation, kind };
+  try {
+    const ev = SearchMaxElongation(profile(id).body, date);
+    const days = (ev.time.date.getTime() - date.getTime()) / 86400000;
+    if (!Number.isFinite(days)) return null;
+    const kind = ev.visibility === "morning" ? "western" : "eastern";
+    return { days, deg: ev.elongation, kind };
+  } catch {
+    return null;
+  }
 }
 
 function upcomingOpposition(id: PlanetId, date: Date): number | null {
   const p = profile(id);
   if (p.kind !== "outer") return null;
-  const t = SearchRelativeLongitude(p.body, 0, date);
-  return (t.date.getTime() - date.getTime()) / 86400000;
+  try {
+    const t = SearchRelativeLongitude(p.body, 0, date);
+    const days = (t.date.getTime() - date.getTime()) / 86400000;
+    return Number.isFinite(days) ? days : null;
+  } catch {
+    return null;
+  }
+}
+
+const LIGHT_KM_S = 299792.458;
+
+export function lightTimeSeconds(distanceKm: number): number {
+  return distanceKm / LIGHT_KM_S;
+}
+
+export function formatLightTime(seconds: number): string {
+  const s = Math.max(0, seconds);
+  if (s < 90) return `${s.toFixed(1)} s`;
+  const minutes = Math.floor(s / 60);
+  const rem = Math.round(s - minutes * 60);
+  if (minutes < 90) return `${minutes}m ${rem}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
 }
 
 export function planetSnapshot(
