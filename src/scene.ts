@@ -59,6 +59,7 @@ function ringMaterial(fallback: THREE.Texture): THREE.ShaderMaterial {
     depthWrite: false,
     uniforms: {
       sunDir: { value: new THREE.Vector3(1, 0, 0) },
+      sunLocal: { value: new THREE.Vector3(0, 1, 0) },
       ringMap: { value: fallback },
       hasRingMap: { value: 0 },
     },
@@ -75,6 +76,7 @@ function ringMaterial(fallback: THREE.Texture): THREE.ShaderMaterial {
       varying vec3 vPos;
       varying vec3 vNormalW;
       uniform vec3 sunDir;
+      uniform vec3 sunLocal;
       uniform sampler2D ringMap;
       uniform float hasRingMap;
       void main() {
@@ -84,14 +86,27 @@ function ringMaterial(fallback: THREE.Texture): THREE.ShaderMaterial {
         float alpha = 0.0;
         vec3 col = vec3(0.86, 0.76, 0.56);
         if (hasRingMap > 0.5) {
-          col = tex.rgb;
+          col = tex.rgb * 1.55;
           alpha = tex.a;
         } else if (r >= 1.236 && r < 1.53) { alpha = 0.28; col = vec3(0.62, 0.52, 0.38); }
         else if (r >= 1.53 && r < 1.95) { alpha = 0.82; col = vec3(0.93, 0.82, 0.60); }
         else if (r >= 1.95 && r < 2.025) { alpha = 0.05; col = vec3(0.25, 0.2, 0.14); }
         else if (r >= 2.025 && r <= 2.29) { alpha = 0.58; col = vec3(0.84, 0.75, 0.55); }
-        float ndl = abs(dot(normalize(vNormalW), normalize(sunDir)));
-        float light = 0.28 + 0.72 * ndl;
+        vec3 n = normalize(vNormalW);
+        vec3 s = normalize(sunDir);
+        vec3 sl = normalize(sunLocal);
+        float opening = abs(dot(n, s));
+        float light = 1.05 + 0.55 * pow(max(opening, 0.0), 0.4);
+        vec3 pLocal = vec3(vPos.x, 0.0, -vPos.y);
+        float shadow = 0.0;
+        float b = dot(pLocal, sl);
+        float c = dot(pLocal, pLocal) - 1.0;
+        float disc = b * b - c;
+        if (disc > 0.0) {
+          float t = -b - sqrt(disc);
+          if (t > 0.02) shadow = 1.0;
+        }
+        if (shadow > 0.5) light *= 0.07;
         if (alpha < 0.02) discard;
         gl_FragColor = vec4(col * light, alpha);
       }
@@ -137,17 +152,19 @@ export class PlanetStage {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
-      alpha: false,
+      alpha: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setClearColor(0x000000, 1);
+    this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.05;
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.05, 400);
-    this.scene.add(new THREE.AmbientLight(0x223044, 0.22));
-    this.sun = new THREE.DirectionalLight(0xfff4e0, 3.1);
+    this.scene.add(new THREE.AmbientLight(0x1a1c28, 0.018));
+    this.sun = new THREE.DirectionalLight(0xfff6e8, 3.7);
+    this.sun.target.position.set(0, 0, 0);
     this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
     const stars = new THREE.BufferGeometry();
     const positions = new Float32Array(900 * 3);
     for (let i = 0; i < 900; i++) {
@@ -189,7 +206,7 @@ export class PlanetStage {
           "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
           `vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
            float mu = saturate(dot(normalize(normal), normalize(geometryViewDir)));
-           outgoingLight *= mix(0.42, 1.0, pow(mu, uLimb));
+           outgoingLight *= mix(0.72, 1.0, pow(mu, uLimb));
            if (uRingShadow > 0.5 && abs(uSunLocal.y) > 1e-4) {
              float t = -vLocalPos.y / uSunLocal.y;
              if (t > 0.0) {
@@ -212,7 +229,8 @@ export class PlanetStage {
       side: THREE.FrontSide,
       uniforms: {
         glow: { value: new THREE.Color("#f3d7b0") },
-        strength: { value: 0.35 },
+        strength: { value: 0.22 },
+        sunDir: { value: new THREE.Vector3(1, 0, 0) },
       },
       vertexShader: `
         varying vec3 vNormalW;
@@ -229,10 +247,13 @@ export class PlanetStage {
         varying vec3 vWorld;
         uniform vec3 glow;
         uniform float strength;
+        uniform vec3 sunDir;
         void main() {
           vec3 viewDir = normalize(cameraPosition - vWorld);
-          float fres = pow(1.0 - max(dot(normalize(vNormalW), viewDir), 0.0), 2.6);
-          gl_FragColor = vec4(glow, fres * strength);
+          vec3 n = normalize(vNormalW);
+          float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.1);
+          float day = max(dot(n, normalize(sunDir)), 0.0);
+          gl_FragColor = vec4(glow, fres * strength * day);
         }
       `,
     });
@@ -377,14 +398,16 @@ export class PlanetStage {
     this.bodyMat.bumpMap = this.bumps.get(snap.id) ?? null;
     this.bodyMat.bumpScale = snap.id === "mars" ? 0.07 : snap.id === "mercury" ? 0.14 : 0;
     this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.88 : snap.id === "venus" ? 0.5 : 0.66;
-    this.limbUniform.value = snap.id === "mercury" ? 0.3 : snap.id === "mars" ? 0.42 : 0.58;
+    this.limbUniform.value = snap.id === "mercury" ? 0.35 : snap.id === "mars" ? 0.45 : 0.55;
     this.ringShadowUniform.value = snap.id === "saturn" ? 1 : 0;
     const sunLocal = sunDir.clone().transformDirection(this.group.matrixWorld.clone().invert());
     this.sunLocalUniform.value.copy(sunLocal);
+    this.ringMat.uniforms.sunLocal.value.copy(sunLocal);
     const atmos = this.atmosphere.material as THREE.ShaderMaterial;
     (atmos.uniforms.glow.value as THREE.Color).set(RIM[snap.id]);
+    (atmos.uniforms.sunDir.value as THREE.Vector3).copy(sunDir);
     atmos.uniforms.strength.value =
-      snap.id === "venus" ? 0.62 : snap.id === "mercury" ? 0.08 : snap.id === "mars" ? 0.28 : 0.4;
+      snap.id === "venus" ? 0.34 : snap.id === "mercury" ? 0.05 : snap.id === "mars" ? 0.1 : 0.16;
     this.bodyMat.needsUpdate = true;
     this.rings.visible = snap.id === "saturn";
     const radiusAu = p.radiusKm / AU_KM;
