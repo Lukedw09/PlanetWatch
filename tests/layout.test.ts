@@ -14,13 +14,13 @@ const CONTENTS = [
 ];
 
 function hudBoxes(layout: ReturnType<typeof leftColumnLayout>): Box[] {
-  return [layout.orbit, layout.distance, layout.event, layout.moons, layout.phase, layout.dial].filter(
+  return [layout.orbit, layout.distance, layout.event, layout.moons, layout.dial].filter(
     (box) => box.w > 0 && box.h > 0,
   );
 }
 
 describe("left column layout", () => {
-  it("keeps the distance bar, callout, moons, phase line, and compass from overlapping", () => {
+  it("keeps the distance bar, callout, moons, and compass from overlapping", () => {
     for (const [vw, vh] of VIEWPORTS) {
       for (const content of CONTENTS) {
         const layout = leftColumnLayout(vw, vh, content);
@@ -35,7 +35,7 @@ describe("left column layout", () => {
         expect(distanceClearsPlanet(layout, vw)).toBe(true);
         expect(layout.dial.y + layout.dial.h).toBeLessThanOrEqual(vh - 36);
         expect(layout.dial.w).toBe(layout.dial.h);
-        const stackBottom = Math.max(layout.phase.y + layout.phase.h, layout.moons.y + layout.moons.h, layout.event.y + layout.event.h, layout.distance.y + layout.distance.h);
+        const stackBottom = Math.max(layout.moons.y + layout.moons.h, layout.event.y + layout.event.h, layout.distance.y + layout.distance.h);
         expect(layout.dial.y).toBeGreaterThanOrEqual(stackBottom);
       }
     }

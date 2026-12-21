@@ -1,6 +1,6 @@
 import { leaderLine } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
-import { drawDial, drawMoonBar, drawOrbit, phaseCaption, poleAngle, updateDistance } from "./diagrams";
+import { drawDial, drawMoonBar, drawOrbit, poleAngle, updateDistance } from "./diagrams";
 import {
   DEFAULT_LOCATION,
   PLANETS,
@@ -176,57 +176,117 @@ function esc(value: string): string {
   });
 }
 
-function row(id: string, k: string, value: string, sub?: string): string {
-  return `<div class="row"><div class="k">${esc(k)}</div><button type="button" class="v" data-id="${id}" data-value="${esc(value)}">${esc(value)}${sub ? `<span class="ut">${esc(sub)}</span>` : ""}</button></div>`;
+function row(id: string, k: string): string {
+  return `<div class="row"><div class="k">${esc(k)}</div><button type="button" class="v" data-id="${id}" data-value=""><span class="num" data-live="${id}"></span><span class="ut" data-live="${id}-sub"></span></button></div>`;
 }
 
-function whenRow(id: string, k: string, date: Date | null): string {
-  const formatted = formatWhen(date, state.zone);
-  if (!formatted) return row(id, k, "—");
-  return row(id, k, formatted.local, formatted.ut);
+function setText(el: Element | null, text: string): void {
+  if (!el || el.textContent === text) return;
+  el.textContent = text;
 }
 
-function paintReadout(snap: PlanetSnapshot): void {
-  const box = $("#readout");
-  const cloud = state.weather?.ok
-    ? `${Math.round(state.weather.cloud)}% cloud cover · ${weatherName(state.weather.code, state.weather.cloud)}`
-    : state.weather
-      ? "Cloud cover unavailable"
-      : "Checking the sky…";
-  const sentence = seeingSentence(state.see, snap, state.zone);
-  const highlights = highlightRows(snap, state.zone)
-    .map((h) => row(h.id, h.k, h.v, h.sub))
-    .join("");
-  const az = `${Math.round(snap.azimuthDeg)}° ${compass(snap.azimuthDeg)}`;
+/** Write one readout value in place. Skips the write when the glyphs have not changed. */
+function setLive(id: string, value: string, sub?: string): void {
+  document.querySelectorAll<HTMLElement>(`#readout [data-live="${id}"]`).forEach((node) => setText(node, value));
+  const button = document.querySelector<HTMLButtonElement>(`#readout button[data-id="${id}"]`);
+  if (button && button.dataset.value !== value) button.dataset.value = value;
+  if (sub !== undefined) {
+    document.querySelectorAll<HTMLElement>(`#readout [data-live="${id}-sub"]`).forEach((node) => setText(node, sub));
+  }
+  const dialog = document.querySelector<HTMLDialogElement>("#explain");
+  if (explainId === id && dialog?.open) setText($("#explain-title"), value);
+}
+
+function poleText(snap: PlanetSnapshot): string {
   const pa = ((poleAngle(snap.north, snap.toEarth) * 180) / Math.PI + 360) % 360;
   const sub = snap.subLatDeg;
-  const pole = `${pa.toFixed(0)}° · sub-Earth ${sub >= 0 ? "+" : ""}${sub.toFixed(1)}°`;
-  box.innerHTML = `
+  return `${pa.toFixed(0)}° · sub-Earth ${sub >= 0 ? "+" : ""}${sub.toFixed(1)}°`;
+}
+
+function cloudText(): string {
+  if (state.weather?.ok) {
+    return `${Math.round(state.weather.cloud)}% cloud cover · ${weatherName(state.weather.code, state.weather.cloud)}`;
+  }
+  if (state.weather) return "Cloud cover unavailable";
+  return "Checking the sky…";
+}
+
+let readoutKey = "";
+
+function mountReadout(snap: PlanetSnapshot): void {
+  const key = `${snap.id}:${highlightRows(snap, state.zone).map((h) => h.id).join(",")}`;
+  if (key === readoutKey && $("#readout [data-live='altitude']")) return;
+  readoutKey = key;
+  const open = explainId;
+  const highlights = highlightRows(snap, state.zone).map((h) => row(h.id, h.k)).join("");
+  $("#readout").innerHTML = `
     <h2>${esc(snap.name)}</h2>
-    <div class="row"><div class="k">Visibility</div><button type="button" class="v" data-id="visibility" data-value="${esc(snap.badge)}"><span class="badge">${esc(snap.badge)}</span></button></div>
-    <p class="cloud-line">${esc(cloud)}</p>
+    <div class="row"><div class="k">Visibility</div><button type="button" class="v" data-id="visibility" data-value=""><span class="badge" data-live="visibility"></span></button></div>
+    <p class="cloud-line" data-live="cloud"></p>
     <div class="k">What you'll see</div>
     <div class="see-toggle" role="group" aria-label="What you'll see">
       <button type="button" data-see="eye" aria-pressed="${state.see === "eye"}">Naked eye</button>
       <button type="button" data-see="bino" aria-pressed="${state.see === "bino"}">Binoculars</button>
       <button type="button" data-see="scope" aria-pressed="${state.see === "scope"}">Telescope</button>
     </div>
-    <p class="see-text">${esc(sentence)}</p>
-    ${row("altitude", "Altitude", formatAlt(snap.altitudeDeg))}
-    ${row("azimuth", "Azimuth", az)}
-    ${whenRow("rise", "Rise", snap.rise)}
-    ${whenRow("transit", "Highest", snap.transit)}
-    ${whenRow("set", "Set", snap.set)}
-    ${whenRow("best", "Best hour", snap.best)}
-    ${row("magnitude", "Magnitude", formatMag(snap.magnitude))}
-    ${row("diameter", "Angular diameter", `${snap.angularDiameterArcsec.toFixed(1)}″`)}
-    ${row("illumination", "Illumination", `${Math.round(snap.illuminationPct)}%`)}
-    ${row("pole", "Pole tilt", pole)}
-    ${row("distance", "Distance", `${snap.distanceAu.toFixed(2)} AU`, `${(snap.distanceKm / 1e6).toFixed(1)} million km`)}
-    ${row("lighttime", "Light time", formatLightTime(lightTimeSeconds(snap.distanceKm)))}
-    ${row("elongation", "Elongation", `${Math.round(snap.elongationDeg)}°`, snap.visibility === "morning" || snap.visibility === "evening" ? `${snap.visibility} sky` : undefined)}
+    <p class="see-text" data-live="seeing"></p>
+    ${row("altitude", "Altitude")}
+    ${row("azimuth", "Azimuth")}
+    ${row("rise", "Rise")}
+    ${row("transit", "Highest")}
+    ${row("set", "Set")}
+    ${row("best", "Best hour")}
+    ${row("magnitude", "Magnitude")}
+    ${row("diameter", "Angular diameter")}
+    ${row("illumination", "Illumination")}
+    ${row("pole", "Pole tilt")}
+    ${row("distance", "Distance")}
+    ${row("lighttime", "Light time")}
+    ${row("elongation", "Elongation")}
     ${highlights}
   `;
+  if (!open) return;
+  const again = document.querySelector<HTMLButtonElement>(`#readout button[data-id="${open}"]`);
+  if (again) explainAnchor = again;
+  else $<HTMLDialogElement>("#explain").close();
+}
+
+/** Numbers that move with the clock. Touches text nodes only. */
+function paintFast(snap: PlanetSnapshot): void {
+  if (!$("#readout [data-live='altitude']")) return;
+  setLive("visibility", snap.badge);
+  setLive("altitude", formatAlt(snap.altitudeDeg));
+  setLive("azimuth", `${Math.round(snap.azimuthDeg)}° ${compass(snap.azimuthDeg)}`);
+  setLive("magnitude", formatMag(snap.magnitude));
+  setLive("diameter", `${snap.angularDiameterArcsec.toFixed(1)}″`);
+  setLive("illumination", `${Math.round(snap.illuminationPct)}%`);
+  setLive("pole", poleText(snap));
+  const million = snap.distanceKm / 1e6;
+  setLive(
+    "distance",
+    `${snap.distanceAu.toFixed(2)} AU`,
+    `${million >= 100 ? million.toFixed(0) : million.toFixed(1)} million km`,
+  );
+  setLive("lighttime", formatLightTime(lightTimeSeconds(snap.distanceKm)));
+  const sky = snap.visibility === "morning" || snap.visibility === "evening" ? `${snap.visibility} sky` : "";
+  setLive("elongation", `${Math.round(snap.elongationDeg)}°`, sky);
+  setLive("seeing", seeingSentence(state.see, snap, state.zone));
+}
+
+/** Rise, transit, and event searches. The nodes already exist. */
+function paintSlow(snap: PlanetSnapshot): void {
+  if (!$("#readout [data-live='rise']")) return;
+  for (const [id, date] of [
+    ["rise", snap.rise],
+    ["transit", snap.transit],
+    ["set", snap.set],
+    ["best", snap.best],
+  ] as const) {
+    const formatted = formatWhen(date, state.zone);
+    setLive(id, formatted ? formatted.local : "—", formatted ? formatted.ut : "");
+  }
+  for (const row of highlightRows(snap, state.zone)) setLive(row.id, row.v, row.sub ?? "");
+  setText(document.querySelector("#readout [data-live='cloud']"), cloudText());
 }
 
 function paintLabels(): void {
@@ -313,7 +373,6 @@ function applyLayout(snap: PlanetSnapshot): void {
   place($("#distance"), plan.distance, plan.column);
   place($("#event"), plan.event, plan.column);
   place($("#moons-canvas"), plan.moons, plan.column);
-  place($("#phase-readout"), plan.phase, plan.column);
   place($("#dial"), plan.dial, plan.column);
 }
 
@@ -330,15 +389,26 @@ function paintLive(snap: PlanetSnapshot): void {
   const copy = eventCopy(snap);
   const title = $<HTMLElement>("#event-title");
   const sub = $<HTMLElement>("#event-sub");
-  title.textContent = copy ? copy.title : "";
-  sub.textContent = copy ? copy.sub : "";
-  $("#phase-readout").textContent = phaseCaption(snap);
+  setText(title, copy ? copy.title : "");
+  setText(sub, copy ? copy.sub : "");
+}
+
+let lastSlowDay = "";
+
+function simDayKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
 }
 
 function refreshDetail(force = false): void {
   const now = performance.now();
-  if (!force && detail && now - lastDetail < 450) return;
+  const day = simDayKey(simDate());
+  const dayChanged = day !== lastSlowDay;
+  if (!force && detail) {
+    if (!dayChanged && (state.playing || now - lastDetail < 5000)) return;
+    if (dayChanged && now - lastDetail < 500) return;
+  }
   lastDetail = now;
+  lastSlowDay = day;
   detail = planetSnapshot(state.planet, simDate(), observer(), {
     night: true,
     events: state.planet === "jupiter",
@@ -351,11 +421,12 @@ function refreshDetail(force = false): void {
   document.title = `${detail.name} · PlanetWatch`;
   document.body.dataset.planet = detail.id;
   setLiveFavicon(detail);
-  paintReadout(detail);
+  mountReadout(detail);
+  paintSlow(detail);
+  paintFast(detail);
   paintMenu();
   const status = $<HTMLElement>("#status");
   status.hidden = true;
-  if (explainId) refreshExplain();
 }
 
 let explainId: string | null = null;
@@ -418,13 +489,6 @@ function showExplain(id: string, value: string, source: HTMLElement): void {
   });
 }
 
-function refreshExplain(): void {
-  if (!explainId || !detail) return;
-  const button = document.querySelector<HTMLButtonElement>(`#readout button[data-id="${explainId}"]`);
-  if (!button) return;
-  showExplain(explainId, button.dataset.value ?? "", button);
-}
-
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - lastStamp) / 1000);
   lastStamp = now;
@@ -449,6 +513,7 @@ function frame(now: number): void {
   stage.render(pose, rect.width, rect.height, layoutMode());
   paintLabels();
   paintLive(pose);
+  paintFast(pose);
   refreshDetail(false);
   requestAnimationFrame(frame);
 }
@@ -487,7 +552,8 @@ async function loadWeather(): Promise<void> {
   state.weather = result;
   if (result.ok) state.zone = result.timezone;
   if (detail) {
-    paintReadout(detail);
+    paintSlow(detail);
+    paintFast(detail);
     paintMenu();
   }
 }
@@ -516,7 +582,10 @@ function wire(): void {
     const see = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-see]");
     if (see?.dataset.see) {
       state.see = see.dataset.see as SeeLevel;
-      if (detail) paintReadout(detail);
+      document.querySelectorAll<HTMLButtonElement>("#readout [data-see]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn === see));
+      });
+      if (detail) paintFast(detail);
       return;
     }
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-id]");

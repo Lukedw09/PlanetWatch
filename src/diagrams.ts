@@ -428,14 +428,9 @@ export function drawMoonBar(canvas: HTMLCanvasElement, snap: PlanetSnapshot): vo
   paintMoonBar(ctx, canvas.clientWidth, canvas.clientHeight, snap);
 }
 
-export function phaseCaption(snap: PlanetSnapshot): string {
-  const pa = (poleAngle(snap.north, snap.toEarth) * 180) / Math.PI;
-  return `Pole ${pa.toFixed(0)}° · ${Math.round(snap.illuminationPct)}% lit · phase ${snap.phaseAngleDeg.toFixed(0)}°`;
-}
-
 /**
  * `compass` fills the canvas with the dial, anchored by its box.
- * `stacked` keeps the moon strip and phase line inside the canvas for the narrow layout.
+ * `stacked` keeps the moon strip inside the canvas for the narrow layout.
  */
 export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: "compass" | "stacked" = "compass"): void {
   const ctx = resize(canvas);
@@ -447,15 +442,9 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: 
     return;
   }
   const moons = snap.moons.length > 0;
-  const captionY = moons ? 58 : 14;
-  const top = captionY + 8;
-  const limit = Math.max(36, Math.min(w, h - top) / 2 - 2);
+  const top = moons ? 64 : 4;
+  const limit = Math.max(36, Math.min(w, (h - top) / 2) - 2);
   paintCompass(ctx, snap, w / 2, top + limit, limit);
-  ctx.fillStyle = "#9a9a9a";
-  ctx.font = "11px ui-monospace, Menlo, Consolas, monospace";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillText(phaseCaption(snap), 8, captionY);
   if (moons) paintMoonBar(ctx, w, 56, snap);
 }
 

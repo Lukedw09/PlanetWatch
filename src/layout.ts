@@ -18,7 +18,6 @@ export interface HudLayout {
   distance: Box;
   event: Box;
   moons: Box;
-  phase: Box;
   dial: Box;
   controls: Box;
   readout: Box;
@@ -31,7 +30,6 @@ const GAP = 8;
 const DIST_H = 56;
 const EVENT_H = 40;
 const MOON_H = 88;
-const PHASE_H = 20;
 const ORBIT_MIN = 108;
 const ORBIT_PREF = 248;
 const DIAL_MIN = 128;
@@ -49,7 +47,7 @@ export function boxesOverlap(a: Box, b: Box): boolean {
 
 /**
  * Left column, top to bottom: orbit diagram, distance bar, event callout,
- * moon strip, phase readout, then a gap, then the compass flush to the bottom.
+ * moon strip, then a gap, then the compass flush to the bottom.
  * The column stops short of the centered time controls and of the planet.
  */
 export function leftColumnLayout(vw: number, vh: number, content: HudContent): HudLayout {
@@ -69,7 +67,6 @@ export function leftColumnLayout(vw: number, vh: number, content: HudContent): H
   const items: { h: number }[] = [{ h: DIST_H }];
   if (content.hasEvent) items.push({ h: EVENT_H });
   if (content.hasMoons) items.push({ h: MOON_H });
-  items.push({ h: PHASE_H });
   const stackH = items.reduce((sum, item) => sum + item.h, 0) + GAP * (items.length - 1);
   const chrome = stackH + GAP * 2;
 
@@ -99,11 +96,10 @@ export function leftColumnLayout(vw: number, vh: number, content: HudContent): H
   if (content.hasEvent) y = event.y + event.h;
   const moons: Box = { x: COL_LEFT, y: y + (content.hasMoons ? GAP : 0), w: colW, h: content.hasMoons ? MOON_H : 0 };
   if (content.hasMoons) y = moons.y + moons.h;
-  const phase: Box = { x: COL_LEFT, y: y + GAP, w: colW, h: PHASE_H };
 
   const dialSide = Math.min(colW, Math.max(DIAL_MIN, dialH));
   let dialTop = bottom - dialSide;
-  const minDialTop = phase.y + phase.h + GAP;
+  const minDialTop = y + GAP;
   if (dialTop < minDialTop) dialTop = minDialTop;
   const dial: Box = { x: COL_LEFT, y: dialTop, w: dialSide, h: dialSide };
 
@@ -116,7 +112,7 @@ export function leftColumnLayout(vw: number, vh: number, content: HudContent): H
     h: Math.max(80, vh - readoutTop - 14),
   };
 
-  return { column, orbit, distance, event, moons, phase, dial, controls, readout };
+  return { column, orbit, distance, event, moons, dial, controls, readout };
 }
 
 /** Horizontal space the distance bar is allowed to occupy. It must stay left of the planet. */
