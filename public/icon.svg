@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="PlanetWatch">
+  <rect width="128" height="128" fill="#05070b"/>
+  <g fill="none" stroke="#c5c9d0" stroke-width="1.15">
+    <circle cx="64" cy="64" r="18"/>
+    <circle cx="64" cy="64" r="31"/>
+    <circle cx="64" cy="64" r="46"/>
+  </g>
+  <circle cx="64" cy="64" r="5.2" fill="#ffe7b4" opacity="0.22"/>
+  <circle cx="64" cy="64" r="2.35" fill="#fff8e8"/>
+  <!-- Inner orbit: pale gold -->
+  <g transform="translate(73.54 48.74)">
+    <circle r="4.4" fill="#f6e2a8" opacity="0.42"/>
+    <circle r="2.15" fill="#f4d492"/>
+  </g>
+  <!-- Middle orbit: rust orange -->
+  <g transform="translate(33.02 62.92)">
+    <circle r="4.6" fill="#e8895c" opacity="0.38"/>
+    <circle r="2.25" fill="#e07a45"/>
+  </g>
+  <!-- Outer orbit: ice blue -->
+  <g transform="translate(85.60 104.62)">
+    <circle r="4.5" fill="#c5e7f7" opacity="0.4"/>
+    <circle r="2.2" fill="#9fd4ee"/>
+  </g>
+</svg>

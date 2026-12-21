@@ -1,0 +1,17 @@
+{
+  "name": "PlanetWatch",
+  "short_name": "PlanetWatch",
+  "description": "Live views of the seven planets from your location.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
