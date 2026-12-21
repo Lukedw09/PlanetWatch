@@ -14,6 +14,7 @@ import {
   nightTimes,
   planetSnapshot,
   quickLook,
+  marsMoons,
   saturnMoons,
   saturnRingTilt,
   subEarthLatitude,
@@ -147,6 +148,30 @@ describe("Jupiter Great Red Spot and moons", () => {
       moons[0]!.position.z - later[0]!.position.z,
     );
     expect(moved).toBeGreaterThan(0.00005);
+  });
+});
+
+describe("Phobos and Deimos", () => {
+  it("keeps both moons on equatorial circles and lets Phobos move within a couple of hours", () => {
+    const snap = planetSnapshot("mars", WHEN, LA);
+    expect(snap.moons.map((m) => m.name)).toEqual(["Phobos", "Deimos"]);
+    const radii = [2.76, 6.92];
+    snap.moons.forEach((m, i) => {
+      const km = Math.hypot(m.position.x, m.position.y, m.position.z) * 149597870.7;
+      expect(km / 3396.2).toBeCloseTo(radii[i]!, 2);
+      const flat =
+        Math.abs(m.position.x * snap.north.x + m.position.y * snap.north.y + m.position.z * snap.north.z) / (km / 149597870.7);
+      expect(flat).toBeLessThan(0.08);
+    });
+    const later = marsMoons(new Date(WHEN.getTime() + 2 * 3600 * 1000), snap.north, snap.toEarth);
+    const a = snap.moons[0]!.position;
+    const b = later[0]!.position;
+    const moved = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    const scale = Math.hypot(a.x, a.y, a.z);
+    expect(moved / scale).toBeGreaterThan(0.5);
+    const lap = marsMoons(new Date(WHEN.getTime() + 7.6538 * 3600 * 1000), snap.north, snap.toEarth)[0]!.position;
+    const back = Math.hypot(a.x - lap.x, a.y - lap.y, a.z - lap.z) / scale;
+    expect(back).toBeLessThan(0.2);
   });
 });
 

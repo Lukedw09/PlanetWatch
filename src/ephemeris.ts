@@ -455,11 +455,52 @@ const SATURN_MOONS = [
   { name: "Titan", aKm: 1221900, periodDays: 15.945448, L0: 90.0, color: "#e2b15c", radiusKm: 2575 },
 ];
 
+const MARS_RADIUS_KM = 3396.2;
+const MARS_MOONS = [
+  { name: "Phobos", radii: 2.76, periodHours: 7.6538, L0: 48, color: "#c4a882", radiusKm: 11.1 },
+  { name: "Deimos", radii: 6.92, periodHours: 30.312, L0: 196, color: "#d8d0c4", radiusKm: 6.2 },
+];
+
+/**
+ * Phobos and Deimos on circular equatorial orbits.
+ * Periods and distances are the mean values (7.6538 h at 2.76 Mars radii,
+ * 30.312 h at 6.92 Mars radii). Mean longitudes are measured from Mars's
+ * equatorial node so the sky-east coordinate tracks the orbit as time moves.
+ */
+export function marsMoons(date: Date, north: Vec3, toEarth: Vec3): MoonSample[] {
+  const axis = RotationAxis(Body.Mars, date);
+  const ra = axis.ra * 15 * (Math.PI / 180);
+  const node = norm({ x: -Math.sin(ra), y: Math.cos(ra), z: 0 });
+  const pole = norm(north);
+  const tangent = norm(cross(pole, node));
+  const lightDays = (lengthOf(toEarth) * 499.0047838) / 86400;
+  const hours = (julianDay(date) - 2451545.0 - lightDays) * 24;
+  const axes = skyAxes(pole, toEarth);
+  const radiusAu = MARS_RADIUS_KM / AU_KM;
+  return MARS_MOONS.map((m) => {
+    const u = ((m.L0 + (360 * hours) / m.periodHours) * Math.PI) / 180;
+    const aAu = m.radii * radiusAu;
+    const position = add(scale(node, Math.cos(u) * aAu), scale(tangent, Math.sin(u) * aAu));
+    const sky = projectSky(position, axes);
+    const rho = Math.hypot(sky.east, sky.north);
+    return {
+      name: m.name,
+      color: m.color,
+      radiusKm: m.radiusKm,
+      position,
+      eastAu: sky.east,
+      northAu: sky.north,
+      frontAu: sky.front,
+      onDisk: rho < radiusAu && sky.front > 0,
+      shadowOnDisk: false,
+    };
+  });
+}
+
 /**
  * Circular equatorial Saturn moons.
  * Distances and periods are JPL SAT441 mean elements at J2000; mean longitudes
  * are ω+M in the Laplace plane, measured from Saturn's equatorial node.
- * Accurate enough to show the live span of Titan, Rhea, Dione, and Tethys.
  */
 export function saturnMoons(date: Date, north: Vec3, toEarth: Vec3): MoonSample[] {
   const axis = RotationAxis(Body.Saturn, date);
@@ -672,6 +713,7 @@ export function planetSnapshot(
     moons = saturnMoons(date, north, toEarth);
   } else if (id === "mars" || id === "mercury") {
     subLon = norm360(subLon + CENTERED_MAP_OFFSET);
+    if (id === "mars") moons = marsMoons(date, north, toEarth);
   } else if (id === "venus") {
     // Cloud deck superrotates in about 4.2 days, retrograde relative to the stars.
     const cloud = ((julianDay(date) - 2451545.0) * -360) / 4.2;

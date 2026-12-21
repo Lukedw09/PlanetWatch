@@ -49,7 +49,7 @@ export function diagramOrbitRadii(
   return { earth: earthAu, planet: planetAu };
 }
 
-function poleAngle(north: Vec3, toEarth: Vec3): number {
+export function poleAngle(north: Vec3, toEarth: Vec3): number {
   const front = norm(toEarth);
   const celestial: Vec3 = { x: 0, y: 0, z: 1 };
   const cel = sub(celestial, scale(front, dot(celestial, front)));
@@ -328,16 +328,24 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void 
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   const moons = snap.moons.length > 0;
-  const strip = moons ? 78 : 18;
+  const stripY = moons ? 22 : 0;
+  const captionY = moons ? 58 : 14;
   const saturn = snap.id === "saturn";
-  const r = Math.min(w, h - strip) * (saturn ? 0.16 : 0.3);
-  const tickOuter = (saturn ? r * 2.12 : r) + 22;
+  const compassTop = captionY + 8;
+  const availH = Math.max(40, h - compassTop - 4);
+  let r = Math.min(w - 16, availH) * (saturn ? 0.16 : 0.32);
+  const tickPad = 18;
+  const tickRadiusFor = (radius: number) => (saturn ? radius * 2.12 + 4 : radius + 3);
+  if ((tickRadiusFor(r) + tickPad) * 2 > availH) {
+    r *= availH / ((tickRadiusFor(r) + tickPad) * 2);
+  }
+  const tickRadius = tickRadiusFor(r);
   const cx = w / 2;
-  const cy = Math.min(tickOuter + 4, h - strip - tickOuter);
+  const cy = compassTop + tickRadius + tickPad;
   const pa = poleAngle(snap.north, snap.toEarth);
   ctx.save();
   ctx.translate(cx, cy);
-  drawTickRing(ctx, saturn ? r * 2.12 + 4 : r + 3);
+  drawTickRing(ctx, tickRadius);
   if (saturn) strokeSaturnRings(ctx, r, snap.subLatDeg, "back");
   paintGlobe(ctx, r, snap);
   if (saturn) strokeSaturnRings(ctx, r, snap.subLatDeg, "front");
@@ -358,10 +366,14 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void 
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   const paDeg = (pa * 180) / Math.PI;
-  ctx.fillText(`Pole ${paDeg.toFixed(0)}° · ${Math.round(snap.illuminationPct)}% lit · phase ${snap.phaseAngleDeg.toFixed(0)}°`, 8, h - strip - 2);
+  ctx.fillText(
+    `Pole ${paDeg.toFixed(0)}° · ${Math.round(snap.illuminationPct)}% lit · phase ${snap.phaseAngleDeg.toFixed(0)}°`,
+    8,
+    captionY,
+  );
 
   if (!moons) return;
-  const y = h - 46;
+  const y = stripY;
   const left = 18;
   const right = w - 18;
   const mid = (left + right) / 2;
@@ -380,8 +392,8 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void 
   ctx.fillStyle = "#787878";
   ctx.font = "10px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("E", left, y + 16);
-  ctx.fillText("W", right, y + 16);
+    ctx.fillText("E", left, y - 12);
+    ctx.fillText("W", right, y - 12);
   const placed = snap.moons
     .map((m) => ({ m, x: mid - (m.eastAu / maxAu) * half }))
     .sort((a, b) => a.x - b.x);
@@ -400,7 +412,7 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void 
     }
     ctx.fillStyle = "#fcfcfc";
     ctx.font = "10px Segoe UI, Helvetica, sans-serif";
-    ctx.fillText(m.name, x, y - 10 - level * 12);
+    ctx.fillText(m.name, x, y + 14 + level * 11);
   }
 }
 

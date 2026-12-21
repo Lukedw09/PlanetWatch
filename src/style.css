@@ -179,6 +179,9 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 11px;
 }
+.tick:first-child span {
+  top: -16px;
+}
 #dist-planet {
   position: absolute;
   top: 50%;

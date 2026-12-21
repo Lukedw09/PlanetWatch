@@ -9,6 +9,7 @@ import {
   type PlanetSnapshot,
   type Vec3,
 } from "./ephemeris";
+import { poleAngle } from "./diagrams";
 import { planetTexture } from "./textures";
 
 function v3(v: Vec3): THREE.Vector3 {
@@ -365,18 +366,29 @@ export class PlanetStage {
     this.camera.aspect = cssW / cssH;
     const p = profile(snap.id);
     const angScale = Math.min(1.32, Math.max(0.74, Math.sqrt(snap.angularDiameterArcsec / p.refArcsec)));
-    const bodyPx =
-      (snap.id === "saturn"
-        ? Math.min(cssW, cssH) * (mode === "mobile" ? 0.16 : 0.105)
-        : Math.min(cssW, cssH) * (mode === "mobile" ? 0.4 : 0.22)) * angScale;
+    let bodyPx = Math.min(cssW, cssH) * (mode === "mobile" ? 0.38 : 0.22) * angScale;
+    if (snap.id === "saturn") {
+      const pa = poleAngle(snap.north, snap.toEarth);
+      const opening = Math.abs(Math.sin((snap.subLatDeg * Math.PI) / 180));
+      const outer = RING_OUTER + 0.12;
+      const vertNeed = Math.max(1.15, outer * Math.abs(Math.sin(pa)) * (0.25 + opening));
+      const horizNeed = Math.max(1.15, outer * Math.abs(Math.cos(pa)));
+      const halfH = (cssH / 2) / bodyPx;
+      const halfW = (cssW / 2) / bodyPx;
+      const fit = Math.min(halfH / vertNeed, halfW / horizNeed);
+      if (fit < 1) bodyPx *= fit * 0.96;
+    }
     const fov = (35 * Math.PI) / 180;
     const dist = cssH / 2 / (bodyPx * Math.tan(fov / 2));
     const view = v3(snap.toEarth).normalize();
     this.camera.position.copy(view).multiplyScalar(Math.max(dist, 3.2));
-    const up = v3(snap.north);
-    up.addScaledVector(view, -up.dot(view));
-    if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
-    this.camera.up.copy(up.normalize());
+    const celestial = v3({ x: 0, y: 0, z: 1 });
+    celestial.addScaledVector(view, -celestial.dot(view));
+    if (celestial.lengthSq() < 1e-6) {
+      celestial.copy(v3(snap.north));
+      celestial.addScaledVector(view, -celestial.dot(view));
+    }
+    this.camera.up.copy(celestial.normalize());
     this.camera.near = Math.max(0.02, this.camera.position.length() - 10);
     this.camera.far = this.camera.position.length() + 120;
     this.camera.lookAt(0, 0, 0);
