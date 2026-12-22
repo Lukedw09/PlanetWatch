@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ClampToEdgeWrapping, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, Vector3 } from "three";
-import {
-  DEIMOS_SPEC,
-  MOON_ASSETS,
-  PHOBOS_SPEC,
-  ROUND_MOON_SEGMENTS,
-  buildPotato,
-  configureMoonTexture,
-  moonGeometry,
-  semiAxes,
-  shapeRelief,
-} from "../src/moons";
+import { Vector3 } from "three";
+import { DEIMOS_SPEC, PHOBOS_SPEC, buildPotato, moonGeometry, semiAxes, shapeRelief } from "../src/moons";
 
 describe("Phobos and Deimos shapes", () => {
   it("builds Phobos as a 27×22×18 potato, not a sphere", () => {
@@ -55,37 +45,13 @@ describe("Phobos and Deimos shapes", () => {
     expect(near).toBeLessThan(far * 0.82);
     geo.dispose();
   });
-});
 
-describe("round moon detail", () => {
-  it("builds round moons smooth enough to read up close", () => {
+  it("uses a 64×40 sphere for the round moons", () => {
     const geo = moonGeometry("Io");
-    const count = geo.getAttribute("position").count;
-    expect(count).toBe((ROUND_MOON_SEGMENTS.width + 1) * (ROUND_MOON_SEGMENTS.height + 1));
-    expect(count).toBeGreaterThan(2000);
+    expect(geo.type).toBe("SphereGeometry");
+    const params = (geo as { parameters?: { widthSegments?: number; heightSegments?: number } }).parameters;
+    expect(params?.widthSegments).toBe(64);
+    expect(params?.heightSegments).toBe(40);
     geo.dispose();
-  });
-
-  it("lists a spacecraft map for every moon and a bump for the cratered ones", () => {
-    expect(Object.keys(MOON_ASSETS).sort()).toEqual(
-      ["Callisto", "Deimos", "Dione", "Europa", "Ganymede", "Io", "Phobos", "Rhea", "Tethys", "Titan"].sort(),
-    );
-    expect(MOON_ASSETS.Titan.bump).toBeNull();
-    expect(MOON_ASSETS.Io.bumpScale).toBeGreaterThan(0);
-    expect(MOON_ASSETS.Europa.bumpScale).toBeLessThan(MOON_ASSETS.Callisto.bumpScale);
-  });
-
-  it("wraps moon maps across the date line and keeps bump maps linear", () => {
-    const color = new Texture();
-    configureMoonTexture(color, "color");
-    expect(color.wrapS).toBe(RepeatWrapping);
-    expect(color.wrapT).toBe(ClampToEdgeWrapping);
-    expect(color.colorSpace).toBe(SRGBColorSpace);
-    const bump = new Texture();
-    configureMoonTexture(bump, "bump");
-    expect(bump.wrapS).toBe(RepeatWrapping);
-    expect(bump.colorSpace).toBe(NoColorSpace);
-    color.dispose();
-    bump.dispose();
   });
 });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { JUPITER_GRS_TEXTURE_LON } from "../src/ephemeris";
-import { MOON_ASSETS } from "../src/moons";
+import { MOON_TEXTURES } from "../src/moons";
 
 function jpegSize(buf: Buffer): { width: number; height: number } {
   let i = 2;
@@ -23,6 +23,30 @@ function jpegSize(buf: Buffer): { width: number; height: number } {
 
 function pngSize(buf: Buffer): { width: number; height: number } {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+function webpSize(buf: Buffer): { width: number; height: number } {
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WEBP") {
+    throw new Error("not a WebP");
+  }
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const tag = buf.toString("ascii", offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    const data = offset + 8;
+    if (tag === "VP8X" && size >= 10) {
+      return { width: 1 + buf.readUIntLE(data + 4, 3), height: 1 + buf.readUIntLE(data + 7, 3) };
+    }
+    if (tag === "VP8 " && size >= 10) {
+      const start = data + 3;
+      return {
+        width: buf.readUInt16LE(start + 3) & 0x3fff,
+        height: buf.readUInt16LE(start + 5) & 0x3fff,
+      };
+    }
+    offset = data + size + (size & 1);
+  }
+  throw new Error("WebP size not found");
 }
 
 describe("bundled planet maps", () => {
@@ -61,20 +85,37 @@ describe("bundled planet maps", () => {
   });
 });
 
-describe("bundled moon maps", () => {
-  it("matches each moon's equirectangular size and stays small enough to lazy-load", () => {
-    let total = 0;
-    for (const asset of Object.values(MOON_ASSETS)) {
-      const color = readFileSync(new URL(`../public/textures/moons/${asset.map}`, import.meta.url));
-      expect(jpegSize(color)).toEqual({ width: asset.width, height: asset.height });
-      total += color.length;
-      if (asset.bump) {
-        const bump = readFileSync(new URL(`../public/textures/moons/${asset.bump}`, import.meta.url));
-        expect(jpegSize(bump)).toEqual({ width: asset.bumpWidth, height: asset.bumpHeight });
-        total += bump.length;
+describe("spacecraft moon maps", () => {
+  const galilean = ["io", "europa", "ganymede", "callisto"];
+  const smaller = ["tethys", "dione", "rhea", "titan", "phobos", "deimos"];
+
+  for (const name of galilean) {
+    it(`${name}.webp is a 2048×1024 map`, () => {
+      const size = webpSize(readFileSync(new URL(`../public/textures/moons/${name}.webp`, import.meta.url)));
+      expect(size).toEqual({ width: 2048, height: 1024 });
+    });
+  }
+
+  for (const name of smaller) {
+    it(`${name}.webp is a 1024×512 map`, () => {
+      const size = webpSize(readFileSync(new URL(`../public/textures/moons/${name}.webp`, import.meta.url)));
+      expect(size).toEqual({ width: 1024, height: 512 });
+    });
+  }
+
+  it("ships a bump map for every cratered moon and none for Titan", () => {
+    expect(MOON_TEXTURES).toHaveLength(10);
+    for (const moon of MOON_TEXTURES) {
+      if (moon.name === "Titan") {
+        expect(moon.bumpUrl).toBeNull();
+        continue;
       }
+      expect(moon.bumpUrl).toBeTruthy();
+      const bump = webpSize(readFileSync(new URL(`../public${moon.bumpUrl}`, import.meta.url)));
+      const color = webpSize(readFileSync(new URL(`../public${moon.url}`, import.meta.url)));
+      expect(bump).toEqual(color);
+      expect(moon.bumpScale).toBeGreaterThan(0);
+      expect(moon.bumpScale).toBeLessThan(0.12);
     }
-    expect(total).toBeLessThan(2.5 * 1024 * 1024);
-    expect(total).toBeGreaterThan(0.8 * 1024 * 1024);
   });
 });

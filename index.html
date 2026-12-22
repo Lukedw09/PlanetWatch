@@ -28,9 +28,9 @@
           Planet maps ©
           <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>
           (CC BY 4.0), from NASA imagery. Mars relief: NASA / USGS MOLA. Mercury relief is shaded from the MESSENGER mosaic.
-          Moons:
+          Moon maps:
           <a href="https://astrogeology.usgs.gov/" target="_blank" rel="noopener">USGS Astrogeology</a>
-          / NASA.
+          / NASA (Galileo, Voyager, Cassini, Viking), public domain.
         </p>
         <nav class="author" aria-label="Author">
           <a href="https://lukedw09.com" target="_blank" rel="noopener">lukedw09.com</a>
@@ -89,16 +89,6 @@
 
       <div id="readout" class="panel active"></div>
 
-      <dialog id="explain">
-        <svg id="explain-leader" aria-hidden="true"></svg>
-        <div class="explain-card" id="explain-card">
-          <p class="kicker" id="explain-kicker"></p>
-          <h2 id="explain-title"></h2>
-          <p id="explain-body"></p>
-          <button type="button" id="explain-close">Close</button>
-        </div>
-      </dialog>
-
       <footer id="controls">
         <div class="loc-row">
           <span id="loc-label">Los Angeles</span>
@@ -153,6 +143,16 @@
         <ul class="mw-programs" id="planet-list"></ul>
       </div>
     </div>
+
+    <dialog id="explain">
+      <svg id="explain-leader" aria-hidden="true"></svg>
+      <div class="explain-card" id="explain-card">
+        <p class="kicker" id="explain-kicker"></p>
+        <h2 id="explain-title"></h2>
+        <p id="explain-body"></p>
+        <button type="button" id="explain-close">Close</button>
+      </div>
+    </dialog>
 
     <noscript>
       <p class="status">PlanetWatch needs JavaScript. Positions are computed in your browser.</p>

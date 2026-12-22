@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { PlanetId } from "./ephemeris";
 
 /** Full diameters in kilometers, x (long) × y × z. */
 const PHOBOS_AXES: [number, number, number] = [27, 22, 18];
@@ -188,13 +189,10 @@ export function shapeRelief(spec: PotatoSpec): { axes: [number, number, number];
   return { axes: semiAxes(spec.axes), relief };
 }
 
-/** Width × height segments for the round moons. Enough that a close silhouette stays smooth. */
-export const ROUND_MOON_SEGMENTS = { width: 64, height: 40 } as const;
-
 export function moonGeometry(name: string): THREE.BufferGeometry {
   if (name === "Phobos") return buildPotato(PHOBOS_SPEC);
   if (name === "Deimos") return buildPotato(DEIMOS_SPEC);
-  return new THREE.SphereGeometry(1, ROUND_MOON_SEGMENTS.width, ROUND_MOON_SEGMENTS.height);
+  return new THREE.SphereGeometry(1, 64, 40);
 }
 
 export function moonRoughness(name: string): number {
@@ -224,52 +222,106 @@ export function moonRoughness(name: string): number {
   }
 }
 
-/**
- * Spacecraft mosaics in `public/textures/moons/`.
- * Galilean maps are USGS Galileo/Voyager color (or tinted) globals at 2K.
- * Saturn's icy moons are USGS Cassini globals. Phobos is the USGS Viking mosaic.
- * Deimos is the public-domain Viking/MRO cylindrical mosaic (Stooke / NASA PDS).
- * Titan is a Cassini-style visible-light haze, not a surface photo.
- * Bump maps are a high-pass of each mosaic's luminance.
- */
-export interface MoonAsset {
-  map: string;
-  bump: string | null;
-  /** MeshStandardMaterial bumpScale on the unit-radius moon. */
+/** Spacecraft albedo used until the equirectangular file has loaded. */
+export interface MoonTexture {
+  name: string;
+  planet: PlanetId;
+  url: string;
+  bumpUrl: string | null;
+  /** Subtle relief. Titan's haze has no bump map. */
   bumpScale: number;
-  /** Solid color shown until `map` finishes loading. */
-  albedo: string;
-  width: number;
-  height: number;
-  bumpWidth: number;
-  bumpHeight: number;
+  fallback: string;
 }
 
-export const MOON_ASSETS: Record<string, MoonAsset> = {
-  Io: { map: "io.jpg", bump: "io_bump.jpg", bumpScale: 0.045, albedo: "#e2a33a", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
-  Europa: { map: "europa.jpg", bump: "europa_bump.jpg", bumpScale: 0.018, albedo: "#f4f7fb", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
-  Ganymede: { map: "ganymede.jpg", bump: "ganymede_bump.jpg", bumpScale: 0.036, albedo: "#b7a48a", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
-  Callisto: { map: "callisto.jpg", bump: "callisto_bump.jpg", bumpScale: 0.05, albedo: "#6e655c", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
-  Tethys: { map: "tethys.jpg", bump: "tethys_bump.jpg", bumpScale: 0.04, albedo: "#f7f4ee", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
-  Dione: { map: "dione.jpg", bump: "dione_bump.jpg", bumpScale: 0.038, albedo: "#e7e2d8", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
-  Rhea: { map: "rhea.jpg", bump: "rhea_bump.jpg", bumpScale: 0.042, albedo: "#d4cdc2", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
-  Titan: { map: "titan.jpg", bump: null, bumpScale: 0, albedo: "#e2a84a", width: 1024, height: 512, bumpWidth: 0, bumpHeight: 0 },
-  Phobos: { map: "phobos.jpg", bump: "phobos_bump.jpg", bumpScale: 0.05, albedo: "#4a433c", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
-  Deimos: { map: "deimos.jpg", bump: "deimos_bump.jpg", bumpScale: 0.028, albedo: "#8a8074", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
-};
+/**
+ * Public-domain USGS Astrogeology / NASA mosaics in `public/textures/moons/`.
+ * Galilean maps are 2048×1024. Saturn and Mars maps are 1024×512.
+ * Files load only for the planet on screen.
+ */
+export const MOON_TEXTURES: readonly MoonTexture[] = [
+  { name: "Io", planet: "jupiter", url: "/textures/moons/io.webp", bumpUrl: "/textures/moons/io_bump.webp", bumpScale: 0.05, fallback: "#e2a33a" },
+  { name: "Europa", planet: "jupiter", url: "/textures/moons/europa.webp", bumpUrl: "/textures/moons/europa_bump.webp", bumpScale: 0.026, fallback: "#f4f7fb" },
+  { name: "Ganymede", planet: "jupiter", url: "/textures/moons/ganymede.webp", bumpUrl: "/textures/moons/ganymede_bump.webp", bumpScale: 0.042, fallback: "#b7a48a" },
+  { name: "Callisto", planet: "jupiter", url: "/textures/moons/callisto.webp", bumpUrl: "/textures/moons/callisto_bump.webp", bumpScale: 0.058, fallback: "#6e655c" },
+  { name: "Tethys", planet: "saturn", url: "/textures/moons/tethys.webp", bumpUrl: "/textures/moons/tethys_bump.webp", bumpScale: 0.044, fallback: "#f7f4ee" },
+  { name: "Dione", planet: "saturn", url: "/textures/moons/dione.webp", bumpUrl: "/textures/moons/dione_bump.webp", bumpScale: 0.04, fallback: "#e7e2d8" },
+  { name: "Rhea", planet: "saturn", url: "/textures/moons/rhea.webp", bumpUrl: "/textures/moons/rhea_bump.webp", bumpScale: 0.05, fallback: "#d4cdc2" },
+  { name: "Titan", planet: "saturn", url: "/textures/moons/titan.webp", bumpUrl: null, bumpScale: 0, fallback: "#e2a84a" },
+  { name: "Phobos", planet: "mars", url: "/textures/moons/phobos.webp", bumpUrl: "/textures/moons/phobos_bump.webp", bumpScale: 0.032, fallback: "#4a433c" },
+  { name: "Deimos", planet: "mars", url: "/textures/moons/deimos.webp", bumpUrl: "/textures/moons/deimos_bump.webp", bumpScale: 0.026, fallback: "#8a8074" },
+];
 
-export function moonAsset(name: string): MoonAsset | undefined {
-  return MOON_ASSETS[name];
+export function moonTextureFor(name: string): MoonTexture | undefined {
+  return MOON_TEXTURES.find((moon) => moon.name === name);
 }
 
-/** Equirectangular maps: repeat across the date line, clamp at the poles, sRGB for color. */
-export function configureMoonTexture(tex: THREE.Texture, kind: "color" | "bump"): void {
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.colorSpace = kind === "color" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
+export function moonTexturesForPlanet(planet: PlanetId): MoonTexture[] {
+  return MOON_TEXTURES.filter((moon) => moon.planet === planet);
 }
 
+/** Flat stand-in canvas. The stage shows `fallback` until the mosaic file loads. */
+export function paintMoonMap(name: string, canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = moonTextureFor(name)?.fallback ?? "#d9d4cc";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+const textures = new Map<string, HTMLCanvasElement>();
+
+const lockRadial = new THREE.Vector3();
+const lockPole = new THREE.Vector3();
+const lockX = new THREE.Vector3();
+const lockY = new THREE.Vector3();
+const lockZ = new THREE.Vector3();
+const lockBasis = new THREE.Matrix4();
+
+/**
+ * Astronomy EQJ, with +Z north, into the y-up scene frame used by the planet stage.
+ * (x, y, z) → (x, z, −y). The same map is applied to moon positions and to the pole.
+ */
+export function sceneVector(v: { x: number; y: number; z: number }): THREE.Vector3 {
+  return new THREE.Vector3(v.x, v.z, -v.y);
+}
+
+/**
+ * Orientation of a tidally locked moon.
+ * Local +X points at the planet (the near face; Stickney on Phobos).
+ * Local +Y stays parallel to the orbit pole, which is the planet's north,
+ * so the spin axis does not tumble when the moon crosses in front of the
+ * planet, behind it, or through a coordinate axis.
+ * Local +Z completes a right-handed frame and tracks the direction of motion.
+ * `setFromUnitVectors` is not used: that shortest-arc rotation flips 180°
+ * when the outward direction passes the opposite of the source axis.
+ */
+export function tidalLockQuaternion(
+  position: THREE.Vector3,
+  pole: THREE.Vector3,
+  target = new THREE.Quaternion(),
+): THREE.Quaternion {
+  if (position.lengthSq() < 1e-18 || pole.lengthSq() < 1e-18) return target.identity();
+  lockRadial.copy(position).normalize();
+  lockX.copy(lockRadial).multiplyScalar(-1);
+  lockPole.copy(pole).normalize();
+  lockY.copy(lockPole).addScaledVector(lockRadial, -lockPole.dot(lockRadial));
+  if (lockY.lengthSq() < 1e-10) {
+    lockZ.set(Math.abs(lockRadial.x) < 0.9 ? 1 : 0, 0, Math.abs(lockRadial.x) < 0.9 ? 0 : 1);
+    lockY.crossVectors(lockZ, lockRadial);
+  }
+  lockY.normalize();
+  lockZ.crossVectors(lockX, lockY).normalize();
+  lockY.crossVectors(lockZ, lockX).normalize();
+  lockBasis.makeBasis(lockX, lockY, lockZ);
+  return target.setFromRotationMatrix(lockBasis);
+}
+
+export function moonMap(name: string): HTMLCanvasElement {
+  const cached = textures.get(name);
+  if (cached) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  paintMoonMap(name, canvas);
+  textures.set(name, canvas);
+  return canvas;
+}
