@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { JUPITER_GRS_TEXTURE_LON } from "../src/ephemeris";
+import { MOON_ASSETS } from "../src/moons";
 
 function jpegSize(buf: Buffer): { width: number; height: number } {
   let i = 2;
@@ -57,5 +58,23 @@ describe("bundled planet maps", () => {
   it("records where the Great Red Spot sits in the Jupiter map", () => {
     expect(JUPITER_GRS_TEXTURE_LON).toBeGreaterThan(120);
     expect(JUPITER_GRS_TEXTURE_LON).toBeLessThan(150);
+  });
+});
+
+describe("bundled moon maps", () => {
+  it("matches each moon's equirectangular size and stays small enough to lazy-load", () => {
+    let total = 0;
+    for (const asset of Object.values(MOON_ASSETS)) {
+      const color = readFileSync(new URL(`../public/textures/moons/${asset.map}`, import.meta.url));
+      expect(jpegSize(color)).toEqual({ width: asset.width, height: asset.height });
+      total += color.length;
+      if (asset.bump) {
+        const bump = readFileSync(new URL(`../public/textures/moons/${asset.bump}`, import.meta.url));
+        expect(jpegSize(bump)).toEqual({ width: asset.bumpWidth, height: asset.bumpHeight });
+        total += bump.length;
+      }
+    }
+    expect(total).toBeLessThan(2.5 * 1024 * 1024);
+    expect(total).toBeGreaterThan(0.8 * 1024 * 1024);
   });
 });

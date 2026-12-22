@@ -188,13 +188,13 @@ export function shapeRelief(spec: PotatoSpec): { axes: [number, number, number];
   return { axes: semiAxes(spec.axes), relief };
 }
 
-const ROUND = new Set(["Io", "Europa", "Ganymede", "Callisto", "Tethys", "Dione", "Rhea", "Titan"]);
+/** Width × height segments for the round moons. Enough that a close silhouette stays smooth. */
+export const ROUND_MOON_SEGMENTS = { width: 64, height: 40 } as const;
 
 export function moonGeometry(name: string): THREE.BufferGeometry {
   if (name === "Phobos") return buildPotato(PHOBOS_SPEC);
   if (name === "Deimos") return buildPotato(DEIMOS_SPEC);
-  const segments = ROUND.has(name) ? 40 : 28;
-  return new THREE.SphereGeometry(1, segments, Math.round(segments * 0.7));
+  return new THREE.SphereGeometry(1, ROUND_MOON_SEGMENTS.width, ROUND_MOON_SEGMENTS.height);
 }
 
 export function moonRoughness(name: string): number {
@@ -224,201 +224,52 @@ export function moonRoughness(name: string): number {
   }
 }
 
-interface Paint {
-  ctx: CanvasRenderingContext2D;
-  w: number;
-  h: number;
+/**
+ * Spacecraft mosaics in `public/textures/moons/`.
+ * Galilean maps are USGS Galileo/Voyager color (or tinted) globals at 2K.
+ * Saturn's icy moons are USGS Cassini globals. Phobos is the USGS Viking mosaic.
+ * Deimos is the public-domain Viking/MRO cylindrical mosaic (Stooke / NASA PDS).
+ * Titan is a Cassini-style visible-light haze, not a surface photo.
+ * Bump maps are a high-pass of each mosaic's luminance.
+ */
+export interface MoonAsset {
+  map: string;
+  bump: string | null;
+  /** MeshStandardMaterial bumpScale on the unit-radius moon. */
+  bumpScale: number;
+  /** Solid color shown until `map` finishes loading. */
+  albedo: string;
+  width: number;
+  height: number;
+  bumpWidth: number;
+  bumpHeight: number;
 }
 
-function dot(p: Paint, x: number, y: number, r: number, color: string): void {
-  p.ctx.fillStyle = color;
-  p.ctx.beginPath();
-  p.ctx.arc(x, y, r, 0, Math.PI * 2);
-  p.ctx.fill();
+export const MOON_ASSETS: Record<string, MoonAsset> = {
+  Io: { map: "io.jpg", bump: "io_bump.jpg", bumpScale: 0.045, albedo: "#e2a33a", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
+  Europa: { map: "europa.jpg", bump: "europa_bump.jpg", bumpScale: 0.018, albedo: "#f4f7fb", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
+  Ganymede: { map: "ganymede.jpg", bump: "ganymede_bump.jpg", bumpScale: 0.036, albedo: "#b7a48a", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
+  Callisto: { map: "callisto.jpg", bump: "callisto_bump.jpg", bumpScale: 0.05, albedo: "#6e655c", width: 2048, height: 1024, bumpWidth: 1024, bumpHeight: 512 },
+  Tethys: { map: "tethys.jpg", bump: "tethys_bump.jpg", bumpScale: 0.04, albedo: "#f7f4ee", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
+  Dione: { map: "dione.jpg", bump: "dione_bump.jpg", bumpScale: 0.038, albedo: "#e7e2d8", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
+  Rhea: { map: "rhea.jpg", bump: "rhea_bump.jpg", bumpScale: 0.042, albedo: "#d4cdc2", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
+  Titan: { map: "titan.jpg", bump: null, bumpScale: 0, albedo: "#e2a84a", width: 1024, height: 512, bumpWidth: 0, bumpHeight: 0 },
+  Phobos: { map: "phobos.jpg", bump: "phobos_bump.jpg", bumpScale: 0.05, albedo: "#4a433c", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
+  Deimos: { map: "deimos.jpg", bump: "deimos_bump.jpg", bumpScale: 0.028, albedo: "#8a8074", width: 1024, height: 512, bumpWidth: 512, bumpHeight: 256 },
+};
+
+export function moonAsset(name: string): MoonAsset | undefined {
+  return MOON_ASSETS[name];
 }
 
-function paintIo(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#e2a33a";
-  ctx.fillRect(0, 0, w, h);
-  const blobs: [number, number, number, string][] = [
-    [0.18, 0.42, 0.16, "#f2d48a"],
-    [0.46, 0.3, 0.12, "#c44728"],
-    [0.62, 0.55, 0.2, "#f0e2a4"],
-    [0.78, 0.38, 0.1, "#8d2c1c"],
-    [0.3, 0.7, 0.14, "#d4552a"],
-    [0.88, 0.72, 0.11, "#5a3a28"],
-    [0.1, 0.2, 0.08, "#f6e7b0"],
-  ];
-  for (const [u, v, r, color] of blobs) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.ellipse(u * w, v * h, r * w, r * h * 0.7, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  for (let i = 0; i < 28; i++) {
-    dot(p, hash(i * 3) * w, hash(i * 5 + 2) * h, 2 + hash(i + 9) * 7, hash(i) > 0.5 ? "#f4e2a0" : "#6a3018");
-  }
+/** Equirectangular maps: repeat across the date line, clamp at the poles, sRGB for color. */
+export function configureMoonTexture(tex: THREE.Texture, kind: "color" | "bump"): void {
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = kind === "color" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
 }
 
-function paintEuropa(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#f4f7fb";
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = "rgba(168, 90, 72, 0.8)";
-  ctx.lineWidth = 2.2;
-  for (let i = 0; i < 9; i++) {
-    ctx.beginPath();
-    const y = (0.12 + i * 0.09) * h;
-    ctx.moveTo(0, y);
-    ctx.bezierCurveTo(w * 0.3, y + (i % 2 ? -18 : 16), w * 0.62, y + (i % 2 ? 22 : -14), w, y + 6);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = "rgba(120, 70, 58, 0.55)";
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.2, 0);
-  ctx.bezierCurveTo(w * 0.35, h * 0.4, w * 0.15, h * 0.7, w * 0.4, h);
-  ctx.stroke();
-}
-
-function paintGanymede(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#c8b59a";
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "#6e6258";
-  ctx.fillRect(0, h * 0.15, w * 0.42, h * 0.7);
-  ctx.fillStyle = "#e4d8c4";
-  ctx.beginPath();
-  ctx.ellipse(w * 0.68, h * 0.42, w * 0.22, h * 0.28, -0.4, 0, Math.PI * 2);
-  ctx.fill();
-  for (let i = 0; i < 40; i++) {
-    dot(p, hash(i + 4) * w, hash(i * 7) * h, 1.5 + hash(i * 2) * 4, "rgba(40,30,24,0.35)");
-  }
-}
-
-function paintCallisto(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#4a433c";
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 90; i++) {
-    const x = hash(i * 11) * w;
-    const y = hash(i * 13 + 1) * h;
-    const r = 2 + hash(i * 17) * 8;
-    dot(p, x, y, r, "rgba(20,16,14,0.45)");
-    dot(p, x, y, r * 0.45, hash(i) > 0.7 ? "#a89880" : "#6a5e52");
-  }
-}
-
-function paintIce(p: Paint, base: string, cracks: string, craters: number): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = cracks;
-  ctx.lineWidth = 1.1;
-  for (let i = 0; i < 6; i++) {
-    ctx.beginPath();
-    ctx.moveTo(hash(i) * w, hash(i + 3) * h);
-    ctx.lineTo(hash(i + 8) * w, hash(i + 12) * h);
-    ctx.stroke();
-  }
-  for (let i = 0; i < craters; i++) {
-    dot(p, hash(i * 19) * w, hash(i * 23) * h, 1 + hash(i) * 3, "rgba(80,90,100,0.28)");
-  }
-}
-
-function paintTitan(p: Paint): void {
-  const { ctx, w, h } = p;
-  const grd = ctx.createLinearGradient(0, 0, 0, h);
-  grd.addColorStop(0, "#f0c27a");
-  grd.addColorStop(0.45, "#e09a45");
-  grd.addColorStop(1, "#c47a32");
-  ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "rgba(255, 220, 160, 0.28)";
-  ctx.fillRect(0, h * 0.3, w, h * 0.08);
-  ctx.fillStyle = "rgba(120, 70, 30, 0.18)";
-  ctx.fillRect(0, h * 0.62, w, h * 0.1);
-}
-
-function paintPhobos(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#3a342e";
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 70; i++) {
-    dot(p, hash(i * 9) * w, hash(i * 4) * h, 1 + hash(i) * 5, hash(i + 2) > 0.6 ? "#2a2622" : "#5c5348");
-  }
-  ctx.fillStyle = "#241e1a";
-  ctx.beginPath();
-  ctx.ellipse(w * 0.52, h * 0.5, w * 0.16, h * 0.28, 0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#6a5e52";
-  ctx.lineWidth = 3;
-  ctx.stroke();
-}
-
-function paintDeimos(p: Paint): void {
-  const { ctx, w, h } = p;
-  const grd = ctx.createLinearGradient(0, 0, w, h);
-  grd.addColorStop(0, "#8d8478");
-  grd.addColorStop(1, "#6e665c");
-  ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 24; i++) {
-    dot(p, hash(i * 3) * w, hash(i * 8) * h, 2 + hash(i) * 6, "rgba(60,54,48,0.25)");
-  }
-}
-
-export function paintMoonMap(name: string, canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const p = { ctx, w: canvas.width, h: canvas.height };
-  switch (name) {
-    case "Io":
-      paintIo(p);
-      break;
-    case "Europa":
-      paintEuropa(p);
-      break;
-    case "Ganymede":
-      paintGanymede(p);
-      break;
-    case "Callisto":
-      paintCallisto(p);
-      break;
-    case "Titan":
-      paintTitan(p);
-      break;
-    case "Tethys":
-      paintIce(p, "#f7f4ee", "rgba(170,190,200,0.7)", 8);
-      break;
-    case "Dione":
-      paintIce(p, "#e7e2d8", "rgba(140,150,160,0.65)", 16);
-      break;
-    case "Rhea":
-      paintIce(p, "#d4cdc2", "rgba(90,90,96,0.4)", 30);
-      break;
-    case "Phobos":
-      paintPhobos(p);
-      break;
-    case "Deimos":
-      paintDeimos(p);
-      break;
-    default:
-      ctx.fillStyle = "#d9d4cc";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
-}
-
-const textures = new Map<string, HTMLCanvasElement>();
-
-export function moonMap(name: string): HTMLCanvasElement {
-  const cached = textures.get(name);
-  if (cached) return cached;
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 256;
-  paintMoonMap(name, canvas);
-  textures.set(name, canvas);
-  return canvas;
-}
