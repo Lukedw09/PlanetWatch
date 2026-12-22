@@ -579,8 +579,8 @@ export function visibilityBadge(magnitude: number, elongationDeg: number, altitu
   return "Naked eye";
 }
 
-function sunAngleOnSky(north: Vec3, toEarth: Vec3, toSun: Vec3): number {
-  const axes = skyAxes(north, toEarth);
+function sunAngleOnSky(toEarth: Vec3, toSun: Vec3): number {
+  const axes = skyAxes({ x: 0, y: 0, z: 1 }, toEarth);
   const east = dot(toSun, axes.east);
   const up = dot(toSun, axes.north);
   return Math.atan2(east, up);
@@ -613,7 +613,7 @@ export function quickLook(id: PlanetId, date: Date, observer: Observer): QuickLo
     phaseAngleDeg: illum.phase_angle,
     above: pos.alt > 0,
     label: viewingLabel(illum.mag, elong.elongation),
-    sunAngle: sunAngleOnSky(north, toEarth, toSun),
+    sunAngle: sunAngleOnSky(toEarth, toSun),
     subLatDeg: subEarthLatitude(north, toEarth),
   };
 }

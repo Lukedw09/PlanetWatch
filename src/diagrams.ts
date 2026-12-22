@@ -349,31 +349,63 @@ export function poleScreen(paRad: number): { x: number; y: number } {
   return { x: -Math.sin(paRad), y: -Math.cos(paRad) };
 }
 
+const CELESTIAL_NORTH: Vec3 = { x: 0, y: 0, z: 1 };
+
+/** Project a planet-frame unit vector into the celestial compass: east left, north up. */
+function projectCelestial(point: Vec3, axes: { east: Vec3; north: Vec3; front: Vec3 }): ScreenPoint {
+  const sky = projectSky(point, axes);
+  return { x: -sky.east, y: -sky.north, front: sky.front };
+}
+
+/**
+ * Equatorial direction toward the sub-Earth point, in the plane of `pole` and `toEarth`.
+ * When the pole faces Earth the meridian is undefined, so a fixed fallback axis is used.
+ */
+function centralMeridianEquator(pole: Vec3, toEarth: Vec3): Vec3 {
+  const earth = norm(toEarth);
+  let eq = sub(earth, scale(pole, dot(earth, pole)));
+  if (lengthOf(eq) < 1e-8) {
+    const fallback = Math.abs(pole.z) < 0.9 ? CELESTIAL_NORTH : { x: 1, y: 0, z: 0 };
+    eq = sub(fallback, scale(pole, dot(fallback, pole)));
+  }
+  if (lengthOf(eq) < 1e-8) eq = cross(pole, { x: 0, y: 1, z: 0 });
+  return norm(eq);
+}
+
 export function diskOverlay(north: Vec3, toEarth: Vec3, toSun: Vec3): {
   pole: { x: number; y: number };
   equator: ScreenPoint[];
+  meridian: ScreenPoint[];
   subSolar: ScreenPoint;
 } {
-  const axes = skyAxes(north, toEarth);
+  // Celestial north, not the planet pole: screen-up stays aligned with the compass crosshair.
+  const axes = skyAxes(CELESTIAL_NORTH, toEarth);
   const pole = norm(north);
-  let ref = cross(pole, norm(toEarth));
+  const earth = norm(toEarth);
+  let ref = cross(pole, earth);
   if (lengthOf(ref) < 1e-8) {
-    ref = Math.abs(pole.z) < 0.9 ? cross(pole, { x: 0, y: 0, z: 1 }) : cross(pole, { x: 1, y: 0, z: 0 });
+    ref = Math.abs(pole.z) < 0.9 ? cross(pole, CELESTIAL_NORTH) : cross(pole, { x: 1, y: 0, z: 0 });
   }
   ref = norm(ref);
   const bit = norm(cross(pole, ref));
   const equator: ScreenPoint[] = [];
   for (let i = 0; i <= 96; i++) {
-    const a = (i / 96) * Math.PI * 2;
-    const p = add(scale(ref, Math.cos(a)), scale(bit, Math.sin(a)));
-    const sky = projectSky(p, axes);
-    equator.push({ x: -sky.east, y: -sky.north, front: sky.front });
+    const lon = -Math.PI + (i / 96) * Math.PI * 2;
+    const p = add(scale(ref, Math.cos(lon)), scale(bit, Math.sin(lon)));
+    equator.push(projectCelestial(p, axes));
   }
-  const sun = projectSky(norm(toSun), axes);
+  const eq = centralMeridianEquator(pole, earth);
+  const meridian: ScreenPoint[] = [];
+  for (let i = 0; i <= 96; i++) {
+    const lat = -Math.PI / 2 + (i / 96) * Math.PI;
+    const p = add(scale(eq, Math.cos(lat)), scale(pole, Math.sin(lat)));
+    meridian.push(projectCelestial(p, axes));
+  }
   return {
     pole: poleScreen(poleAngle(north, toEarth)),
     equator,
-    subSolar: { x: -sun.east, y: -sun.north, front: sun.front },
+    meridian,
+    subSolar: projectCelestial(norm(toSun), axes),
   };
 }
 
@@ -533,11 +565,33 @@ function fillSaturnBand(
   ctx.restore();
 }
 
+function strokeFrontArc(
+  ctx: CanvasRenderingContext2D,
+  globe: number,
+  points: ScreenPoint[],
+): void {
+  ctx.beginPath();
+  let drawing = false;
+  for (const p of points) {
+    if (p.front <= 0.015) {
+      drawing = false;
+      continue;
+    }
+    const x = p.x * globe;
+    const y = p.y * globe;
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
 function drawDiskGuides(
   ctx: CanvasRenderingContext2D,
   globe: number,
-  pole: { x: number; y: number },
   equator: ScreenPoint[],
+  meridian: ScreenPoint[],
 ): void {
   ctx.save();
   ctx.beginPath();
@@ -555,28 +609,11 @@ function drawDiskGuides(
 
   ctx.strokeStyle = "rgba(139, 211, 248, 0.92)";
   ctx.lineWidth = 1.15;
-  ctx.beginPath();
-  ctx.moveTo(-pole.x * globe, -pole.y * globe);
-  ctx.lineTo(pole.x * globe, pole.y * globe);
-  ctx.stroke();
+  strokeFrontArc(ctx, globe, meridian);
 
   ctx.strokeStyle = "rgba(126, 200, 242, 0.9)";
   ctx.lineWidth = 1.15;
-  ctx.beginPath();
-  let drawing = false;
-  for (const p of equator) {
-    if (p.front <= 0.015) {
-      drawing = false;
-      continue;
-    }
-    const x = p.x * globe;
-    const y = p.y * globe;
-    if (!drawing) {
-      ctx.moveTo(x, y);
-      drawing = true;
-    } else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
+  strokeFrontArc(ctx, globe, equator);
   ctx.restore();
 }
 
@@ -616,7 +653,7 @@ function paintCompass(
   if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "back");
   paintGlobe(ctx, m.globe, snap);
   if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "front");
-  drawDiskGuides(ctx, m.globe, overlay.pole, overlay.equator);
+  drawDiskGuides(ctx, m.globe, overlay.equator, overlay.meridian);
   const north = poleScreen(pa);
   ctx.strokeStyle = "#a678ff";
   ctx.lineWidth = 3;
