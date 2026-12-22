@@ -45,10 +45,38 @@ export function boxesOverlap(a: Box, b: Box): boolean {
   return a.x + a.w > b.x && b.x + b.w > a.x && a.y + a.h > b.y && b.y + b.h > a.y;
 }
 
+/** Chrome under the orbit and above the compass when the event note and moon strip are both showing. */
+function reservedChrome(): number {
+  const stackH = DIST_H + EVENT_H + MOON_H + GAP * 2;
+  return stackH + GAP * 2;
+}
+
+/**
+ * Orbit height and compass side, identical for every planet.
+ * The budget always includes the moon strip, so Mars, Jupiter, and Saturn
+ * do not shrink the two diagrams. The orbit gives up height before the compass does.
+ */
+export function diagramSizes(room: number, colW: number): { orbitH: number; dial: number } {
+  let orbitH = ORBIT_PREF;
+  let dial = Math.min(DIAL_PREF, Math.max(0, colW));
+  const excess = orbitH + dial - room;
+  if (excess > 0) {
+    const orbitCut = Math.min(excess, Math.max(0, orbitH - ORBIT_MIN));
+    orbitH -= orbitCut;
+    const rest = excess - orbitCut;
+    if (rest > 0) dial = Math.max(DIAL_MIN, dial - rest);
+  }
+  if (orbitH + dial > room) {
+    orbitH = Math.max(72, room - dial);
+  }
+  return { orbitH: Math.max(72, orbitH), dial: Math.max(72, dial) };
+}
+
 /**
  * Left column, top to bottom: orbit diagram, distance bar, event callout,
  * moon strip, then a gap, then the compass flush to the bottom.
- * The column stops short of the centered time controls and of the planet.
+ * The orbit and the compass keep one size at a given viewport, whether or
+ * not this planet has moons. The column stops short of the time controls.
  */
 export function leftColumnLayout(vw: number, vh: number, content: HudContent): HudLayout {
   const controlsW = controlsWidth(vw);
@@ -63,31 +91,13 @@ export function leftColumnLayout(vw: number, vh: number, content: HudContent): H
   const top = COL_TOP;
   const bottom = vh - COL_BOTTOM;
   const available = Math.max(0, bottom - top);
-
-  const items: { h: number }[] = [{ h: DIST_H }];
-  if (content.hasEvent) items.push({ h: EVENT_H });
-  if (content.hasMoons) items.push({ h: MOON_H });
-  const stackH = items.reduce((sum, item) => sum + item.h, 0) + GAP * (items.length - 1);
-  const chrome = stackH + GAP * 2;
-
-  let orbitH = ORBIT_PREF;
-  let dialH = Math.min(DIAL_PREF, colW);
-  let slack = available - chrome - orbitH - dialH;
-  if (slack < 0) {
-    const need = -slack;
-    const dialCut = Math.min(need, Math.max(0, dialH - DIAL_MIN));
-    dialH -= dialCut;
-    const orbitCut = Math.min(need - dialCut, Math.max(0, orbitH - ORBIT_MIN));
-    orbitH -= orbitCut;
-    slack = available - chrome - orbitH - dialH;
-  }
-  if (slack < 0) {
-    const shrink = Math.min(orbitH - 72, -slack);
-    if (shrink > 0) orbitH -= shrink;
-  }
+  const room = Math.max(0, available - reservedChrome());
+  const fitted = diagramSizes(room, colW);
+  const orbitH = fitted.orbitH;
+  const dialH = fitted.dial;
 
   const column: Box = { x: COL_LEFT, y: top, w: colW, h: available };
-  const orbit: Box = { x: COL_LEFT, y: top, w: colW, h: Math.max(72, orbitH) };
+  const orbit: Box = { x: COL_LEFT, y: top, w: colW, h: orbitH };
 
   let y = orbit.y + orbit.h + GAP;
   const distance: Box = { x: COL_LEFT, y, w: colW, h: DIST_H };
@@ -97,7 +107,7 @@ export function leftColumnLayout(vw: number, vh: number, content: HudContent): H
   const moons: Box = { x: COL_LEFT, y: y + (content.hasMoons ? GAP : 0), w: colW, h: content.hasMoons ? MOON_H : 0 };
   if (content.hasMoons) y = moons.y + moons.h;
 
-  const dialSide = Math.min(colW, Math.max(DIAL_MIN, dialH));
+  const dialSide = Math.min(colW, dialH);
   let dialTop = bottom - dialSide;
   const minDialTop = y + GAP;
   if (dialTop < minDialTop) dialTop = minDialTop;

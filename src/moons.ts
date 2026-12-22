@@ -412,6 +412,52 @@ export function paintMoonMap(name: string, canvas: HTMLCanvasElement): void {
 
 const textures = new Map<string, HTMLCanvasElement>();
 
+const lockRadial = new THREE.Vector3();
+const lockPole = new THREE.Vector3();
+const lockX = new THREE.Vector3();
+const lockY = new THREE.Vector3();
+const lockZ = new THREE.Vector3();
+const lockBasis = new THREE.Matrix4();
+
+/**
+ * Astronomy EQJ, with +Z north, into the y-up scene frame used by the planet stage.
+ * (x, y, z) → (x, z, −y). The same map is applied to moon positions and to the pole.
+ */
+export function sceneVector(v: { x: number; y: number; z: number }): THREE.Vector3 {
+  return new THREE.Vector3(v.x, v.z, -v.y);
+}
+
+/**
+ * Orientation of a tidally locked moon.
+ * Local +X points at the planet (the near face; Stickney on Phobos).
+ * Local +Y stays parallel to the orbit pole, which is the planet's north,
+ * so the spin axis does not tumble when the moon crosses in front of the
+ * planet, behind it, or through a coordinate axis.
+ * Local +Z completes a right-handed frame and tracks the direction of motion.
+ * `setFromUnitVectors` is not used: that shortest-arc rotation flips 180°
+ * when the outward direction passes the opposite of the source axis.
+ */
+export function tidalLockQuaternion(
+  position: THREE.Vector3,
+  pole: THREE.Vector3,
+  target = new THREE.Quaternion(),
+): THREE.Quaternion {
+  if (position.lengthSq() < 1e-18 || pole.lengthSq() < 1e-18) return target.identity();
+  lockRadial.copy(position).normalize();
+  lockX.copy(lockRadial).multiplyScalar(-1);
+  lockPole.copy(pole).normalize();
+  lockY.copy(lockPole).addScaledVector(lockRadial, -lockPole.dot(lockRadial));
+  if (lockY.lengthSq() < 1e-10) {
+    lockZ.set(Math.abs(lockRadial.x) < 0.9 ? 1 : 0, 0, Math.abs(lockRadial.x) < 0.9 ? 0 : 1);
+    lockY.crossVectors(lockZ, lockRadial);
+  }
+  lockY.normalize();
+  lockZ.crossVectors(lockX, lockY).normalize();
+  lockY.crossVectors(lockZ, lockX).normalize();
+  lockBasis.makeBasis(lockX, lockY, lockZ);
+  return target.setFromRotationMatrix(lockBasis);
+}
+
 export function moonMap(name: string): HTMLCanvasElement {
   const cached = textures.get(name);
   if (cached) return cached;

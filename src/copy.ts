@@ -5,8 +5,10 @@ function where(s: PlanetSnapshot, timeZone: string): string {
   if (s.altitudeDeg > 0) {
     return `${formatAlt(s.altitudeDeg)} up in the ${compass(s.azimuthDeg)}`;
   }
+  const rise = formatWhen(s.rise, timeZone);
+  if (rise) return `below the horizon until it rises around ${rise.local}`;
   const best = formatWhen(s.best, timeZone);
-  if (best) return `below the horizon until about ${best.local}`;
+  if (best) return `below the horizon; best look around ${best.local}`;
   return "below the horizon";
 }
 

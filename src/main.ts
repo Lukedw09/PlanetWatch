@@ -1,4 +1,4 @@
-import { leaderLine } from "./callout";
+import { leaderLine, placeExplainCard } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
 import { drawDial, drawMoonBar, drawOrbit, poleAngle, updateDistance } from "./diagrams";
 import {
@@ -353,6 +353,7 @@ let layoutKey = "";
 
 function applyLayout(snap: PlanetSnapshot): void {
   const mobile = layoutMode() === "mobile";
+  document.body.dataset.moons = snap.moons.length > 0 ? "true" : "false";
   const key = `${window.innerWidth}x${window.innerHeight}:${mobile}:${snap.moons.length > 0}:${hasEvent(snap)}`;
   if (key === layoutKey) return;
   layoutKey = key;
@@ -384,8 +385,8 @@ function paintLive(snap: PlanetSnapshot): void {
   const dial = $<HTMLCanvasElement>("#dial-2d");
   const moons = $<HTMLCanvasElement>("#moons-canvas");
   if (orbit.clientWidth > 0) drawOrbit(orbit, snap, state.location, { caption: mobile });
-  if (dial.clientWidth > 0) drawDial(dial, snap, mobile ? "stacked" : "compass");
-  if (!mobile && moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap);
+  if (dial.clientWidth > 0) drawDial(dial, snap, "compass");
+  if (moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap);
   const copy = eventCopy(snap);
   const title = $<HTMLElement>("#event-title");
   const sub = $<HTMLElement>("#event-sub");
@@ -439,15 +440,25 @@ function boxOf(el: HTMLElement): Box {
 
 function placeCard(anchor: HTMLElement): void {
   const card = $<HTMLElement>("#explain-card");
+  const controls = document.querySelector<HTMLElement>("#controls");
   const rect = anchor.getBoundingClientRect();
-  const width = Math.min(340, window.innerWidth - 28);
+  const bar = controls?.getBoundingClientRect();
+  const width = Math.min(340, window.innerWidth - 24);
   card.style.width = `${width}px`;
-  let left = rect.left - width - 28;
-  if (left < 12) left = Math.min(window.innerWidth - width - 12, rect.right + 18);
-  card.style.left = `${Math.max(12, left)}px`;
-  const height = card.offsetHeight || 240;
-  const top = Math.max(12, Math.min(rect.top - 8, window.innerHeight - height - 12));
-  card.style.top = `${top}px`;
+  card.style.maxHeight = "none";
+  const cardHeight = Math.max(card.scrollHeight, card.offsetHeight, 160);
+  const placed = placeExplainCard({
+    anchor: { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
+    cardWidth: width,
+    cardHeight,
+    viewportW: window.innerWidth,
+    viewportH: window.innerHeight,
+    controls: bar && bar.width > 0 && bar.height > 0 ? { x: bar.left, y: bar.top, w: bar.width, h: bar.height } : null,
+  });
+  card.style.left = `${placed.left}px`;
+  card.style.top = `${placed.top}px`;
+  card.style.width = `${placed.width}px`;
+  card.style.maxHeight = `${placed.maxHeight}px`;
 }
 
 function paintLeader(): void {
@@ -559,6 +570,7 @@ async function loadWeather(): Promise<void> {
 }
 
 function wire(): void {
+  const dialog = $<HTMLDialogElement>("#explain");
   buildMenu();
   $("#menu-btn").addEventListener("click", openMenu);
   $(".mw-close").addEventListener("click", closeMenu);
@@ -578,6 +590,13 @@ function wire(): void {
     if (target.closest("#readout button[data-id]")) return;
     dialog.close();
   });
+  const repositionExplain = (): void => {
+    if (!dialog.open || !explainAnchor) return;
+    placeCard(explainAnchor);
+    paintLeader();
+  };
+  $("#readout").addEventListener("scroll", repositionExplain, { passive: true });
+  window.addEventListener("scroll", repositionExplain, { passive: true });
   $("#readout").addEventListener("click", (event) => {
     const see = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-see]");
     if (see?.dataset.see) {
@@ -592,7 +611,6 @@ function wire(): void {
     if (!button?.dataset.id) return;
     showExplain(button.dataset.id, button.dataset.value ?? button.textContent ?? "", button);
   });
-  const dialog = $<HTMLDialogElement>("#explain");
   $("#explain-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
@@ -672,10 +690,7 @@ function wire(): void {
     layoutKey = "";
     if (detail) applyLayout(detail);
     refreshDetail(true);
-    if (dialog.open && explainAnchor) {
-      placeCard(explainAnchor);
-      paintLeader();
-    }
+    repositionExplain();
   });
 }
 
