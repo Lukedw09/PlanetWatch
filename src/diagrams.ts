@@ -82,17 +82,20 @@ export function drawOrbit(
   const planetAng = Math.atan2(planet.y, planet.x);
   const caption = opts?.caption ?? false;
   const captionH = caption ? 34 : 0;
-  const fit = Math.max(radii.earth, radii.planet) * 1.22;
-  const s = (Math.min(w * 0.92, (h - captionH) * 0.86) * 0.5) / fit;
+  const fit = Math.max(radii.earth, radii.planet) || 1;
+  // Medium desktop map: about 180px across, centered, and never larger than the slot.
+  const span = Math.max(64, Math.min(w - 12, h - captionH - 8) - 44);
+  const diameter = Math.min(180, span);
+  const s = diameter / 2 / fit;
   const cx = w * 0.5;
-  const cy = (h - captionH) * 0.48;
+  const cy = captionH + (h - captionH) * 0.5;
   const at = (angle: number, radius: number): [number, number] => [
     cx + Math.cos(angle) * radius * s,
     cy - Math.sin(angle) * radius * s,
   ];
 
-  ctx.strokeStyle = "rgba(204, 204, 168, 0.4)";
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(204, 204, 168, 0.55)";
+  ctx.lineWidth = 1.35;
   for (const radius of [radii.earth, radii.planet]) {
     ctx.beginPath();
     ctx.arc(cx, cy, radius * s, 0, Math.PI * 2);
@@ -100,12 +103,13 @@ export function drawOrbit(
   }
   ctx.fillStyle = "#f8f090";
   ctx.beginPath();
-  ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 7, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "#9a9a9a";
-  ctx.font = "11px Segoe UI, Helvetica, sans-serif";
+  ctx.fillStyle = "#d8d8c8";
+  ctx.font = "13px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("Sun", cx + 8, cy - 8);
+  ctx.textBaseline = "middle";
+  ctx.fillText("Sun", cx + 12, cy - 14);
 
   const [ex, ey] = at(earthAng, radii.earth);
   const sunAng = earthAng + Math.PI;
@@ -114,12 +118,12 @@ export function drawOrbit(
   ctx.rotate(-sunAng);
   ctx.fillStyle = "#14243c";
   ctx.beginPath();
-  ctx.arc(0, 0, 8, 0, Math.PI * 2);
+  ctx.arc(0, 0, 10, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = "#7eb6ea";
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.arc(0, 0, 8, -Math.PI / 2, Math.PI / 2);
+  ctx.arc(0, 0, 10, -Math.PI / 2, Math.PI / 2);
   ctx.closePath();
   ctx.fill();
   const observer = makeObserver(loc);
@@ -130,24 +134,35 @@ export function drawOrbit(
   const marker = (ha / 24) * Math.PI * 2;
   ctx.fillStyle = "#fce4b4";
   ctx.beginPath();
-  ctx.arc(Math.cos(marker) * 8, Math.sin(marker) * 8, 2.2, 0, Math.PI * 2);
+  ctx.arc(Math.cos(marker) * 10, Math.sin(marker) * 10, 2.6, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  ctx.fillStyle = "#c8c8c8";
+  ctx.font = "13px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "center";
-  const earthLabel = at(earthAng, radii.earth + 16 / s);
-  ctx.fillText("Earth", earthLabel[0], earthLabel[1]);
+  ctx.textBaseline = "middle";
+  const placeName = (text: string, angle: number, orbitRadius: number): void => {
+    const nudge = 18 / s;
+    const width = ctx.measureText(text).width;
+    let [x, y] = at(angle, orbitRadius + nudge);
+    const clipped =
+      x - width / 2 < 4 || x + width / 2 > w - 4 || y < 10 || y > h - captionH - 6;
+    if (clipped) [x, y] = at(angle, Math.max(0, orbitRadius - nudge));
+    ctx.fillText(text, x, y);
+  };
+  ctx.fillStyle = "#e4e4e4";
+  placeName("Earth", earthAng, radii.earth);
 
   const [px, py] = at(planetAng, radii.planet);
+  const bodyR = snap.id === "jupiter" || snap.id === "saturn" ? 7.5 : 5.5;
   ctx.fillStyle = profile(snap.id).color;
   ctx.beginPath();
-  ctx.arc(px, py, snap.id === "jupiter" || snap.id === "saturn" ? 6 : 4.5, 0, Math.PI * 2);
+  ctx.arc(px, py, bodyR, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.5)";
+  ctx.strokeStyle = "rgba(255,255,255,0.7)";
+  ctx.lineWidth = 1.25;
   ctx.stroke();
   ctx.fillStyle = "#fcfcfc";
-  const nameAt = at(planetAng, radii.planet + 16 / s);
-  ctx.fillText(snap.name, nameAt[0], nameAt[1]);
+  placeName(snap.name, planetAng, radii.planet);
 
   const opposition = snap.daysToOpposition != null;
   const note = !caption
@@ -340,8 +355,10 @@ function drawTickRing(ctx: CanvasRenderingContext2D, radius: number): void {
 function compassFit(limit: number, saturn: boolean): { r: number; tick: number } {
   const labelPad = 28;
   if (saturn) {
-    const r = Math.max(12, (limit - labelPad - 4) / 2.16);
-    return { r, tick: r * 2.12 + 4 };
+    // Keep the ring stroke inside the degree circle, with room for the labels.
+    const r = Math.max(12, (limit - labelPad) / 2.45);
+    const ringReach = r * 2.12 + Math.max(3, r * 0.2) / 2;
+    return { r, tick: ringReach + 6 };
   }
   const r = Math.max(18, limit - labelPad);
   return { r, tick: r + 3 };
@@ -374,7 +391,7 @@ function paintCompass(ctx: CanvasRenderingContext2D, snap: PlanetSnapshot, cx: n
 /** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
 function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap: PlanetSnapshot): void {
   if (snap.moons.length === 0 || w < 2 || h < 2) return;
-  const y = 16;
+  const y = Math.max(12, Math.min(16, h * 0.24));
   const left = 16;
   const right = w - 16;
   const mid = (left + right) / 2;
@@ -417,7 +434,8 @@ function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap:
     }
     ctx.fillStyle = "#fcfcfc";
     ctx.font = "10px Segoe UI, Helvetica, sans-serif";
-    const labelY = Math.min(h - 3, y + 15 + level * 18);
+    const step = h < 80 ? 13 : 16;
+    const labelY = Math.min(h - 2, y + 13 + level * step);
     ctx.fillText(m.name, x, labelY);
   }
 }

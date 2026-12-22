@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-title" content="PlanetWatch" />
     <title>PlanetWatch</title>
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/nav.css" />
@@ -91,7 +91,18 @@
 
       <footer id="controls">
         <div class="loc-row">
-          <span id="loc-label">Los Angeles</span>
+          <span class="loc-name">
+            <span id="loc-label">Los Angeles</span>
+            <button
+              id="loc-change"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="loc-picker"
+            >
+              Change
+            </button>
+          </span>
           <button id="loc-btn" type="button">Use my location</button>
           <span id="loc-note">Location stays on this device.</span>
         </div>
@@ -144,6 +155,40 @@
       </div>
     </div>
 
+    <div id="loc-layer" class="loc-layer" hidden>
+      <button type="button" class="loc-backdrop" aria-label="Close place search"></button>
+      <div id="loc-picker" class="loc-picker" role="dialog" aria-modal="true" aria-labelledby="loc-picker-title">
+        <div class="loc-head">
+          <p id="loc-picker-title" class="kicker">Place</p>
+          <button id="loc-close" type="button">Close</button>
+        </div>
+        <label class="loc-field" for="loc-search">City</label>
+        <input
+          id="loc-search"
+          type="search"
+          placeholder="Tokyo, London, Sydney"
+          autocomplete="off"
+          spellcheck="false"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="loc-results"
+        />
+        <ul id="loc-results" role="listbox" hidden></ul>
+        <p id="loc-search-status" class="loc-hint" role="status"></p>
+        <p class="loc-hint">Saved on this device. A city search sends the name to Open-Meteo.</p>
+        <div id="loc-presets" class="loc-presets" role="group" aria-label="Cities"></div>
+        <form id="loc-manual">
+          <p class="loc-field">Latitude and longitude</p>
+          <div class="loc-coord-row">
+            <input id="loc-lat" name="lat" inputmode="decimal" autocomplete="off" aria-label="Latitude" placeholder="34.05" />
+            <input id="loc-lon" name="lon" inputmode="decimal" autocomplete="off" aria-label="Longitude" placeholder="-118.24" />
+            <button type="submit">Use</button>
+          </div>
+          <p id="loc-manual-error" class="loc-hint" role="alert"></p>
+        </form>
+      </div>
+    </div>
     <dialog id="explain">
       <svg id="explain-leader" aria-hidden="true"></svg>
       <div class="explain-card" id="explain-card">

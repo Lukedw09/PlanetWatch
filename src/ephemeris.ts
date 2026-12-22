@@ -44,6 +44,8 @@ export interface Location {
   lat: number;
   lon: number;
   elevation: number;
+  /** IANA time zone from the city search, when the user picked a place. */
+  timezone?: string;
 }
 
 export interface Vec3 {
