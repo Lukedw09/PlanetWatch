@@ -1,4 +1,5 @@
 import type { PlanetId, QuickLook } from "./ephemeris";
+import { lambertMu, phaseAngleFromFraction, terminatorShade, terminatorSoftness } from "./shade";
 
 const BODY: Record<PlanetId, string> = {
   mercury: "#b7b4ae",
@@ -67,42 +68,45 @@ function bands(ctx: CanvasRenderingContext2D, id: PlanetId, r: number): void {
   }
 }
 
-/** Night-side mask. `sunAngle` is radians from celestial north toward east. */
-function paintNight(
-  ctx: CanvasRenderingContext2D,
-  r: number,
-  fraction: number,
-  sunAngle: number,
-): void {
-  if (fraction >= 0.985) return;
-  ctx.save();
-  const dx = -Math.sin(sunAngle);
-  const dy = -Math.cos(sunAngle);
-  ctx.rotate(Math.atan2(dy, dx));
-  ctx.beginPath();
-  ctx.arc(0, 0, r + 0.5, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.fillStyle = "rgba(0,0,0,0.84)";
-  if (fraction <= 0.03) {
-    ctx.fillRect(-r - 2, -r - 2, r * 2 + 4, r * 2 + 4);
-    ctx.restore();
-    return;
+const iconBuffers = new Map<number, HTMLCanvasElement>();
+
+function iconBuffer(size: number): HTMLCanvasElement {
+  const cached = iconBuffers.get(size);
+  if (cached) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  iconBuffers.set(size, canvas);
+  return canvas;
+}
+
+/** Multiply the painted disk by a smooth Lambertian phase. Avoids a hard night mask. */
+function shadeIcon(canvas: HTMLCanvasElement, r: number, fraction: number, sunAngle: number, softness: number): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const size = canvas.width;
+  const img = ctx.getImageData(0, 0, size, size);
+  const data = img.data;
+  const phi = phaseAngleFromFraction(fraction);
+  const cx = (size - 1) / 2;
+  const cy = (size - 1) / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      if (data[i + 3] === 0) continue;
+      const right = (x - cx) / r;
+      const down = (y - cy) / r;
+      const rr = right * right + down * down;
+      if (rr > 1) continue;
+      const facing = Math.sqrt(Math.max(0, 1 - rr));
+      const mu = lambertMu(right, down, facing, phi, sunAngle);
+      const shade = terminatorShade(mu, softness);
+      data[i] = Math.round(data[i]! * shade);
+      data[i + 1] = Math.round(data[i + 1]! * shade);
+      data[i + 2] = Math.round(data[i + 2]! * shade);
+    }
   }
-  ctx.fillRect(-r - 2, -r - 2, r * 2 + 4, r * 2 + 4);
-  ctx.globalCompositeOperation = "destination-out";
-  const k = Math.max(0.02, Math.abs(fraction * 2 - 1));
-  ctx.fillStyle = "#000";
-  ctx.beginPath();
-  if (fraction >= 0.5) {
-    ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, false);
-    ctx.ellipse(0, 0, k * r, r, 0, Math.PI / 2, -Math.PI / 2, false);
-  } else {
-    ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, false);
-    ctx.ellipse(0, 0, k * r, r, 0, Math.PI / 2, -Math.PI / 2, true);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  ctx.putImageData(img, 0, 0);
 }
 
 function strokeRing(
@@ -131,17 +135,23 @@ export function drawPlanetIcon(
   look: Pick<QuickLook, "id" | "phaseFraction" | "sunAngle" | "subLatDeg">,
 ): void {
   const r = size * 0.3;
+  const buffer = iconBuffer(size);
+  const g = buffer.getContext("2d");
+  if (!g) return;
+  g.clearRect(0, 0, size, size);
+  g.save();
+  g.translate(size / 2, size / 2);
+  g.beginPath();
+  g.arc(0, 0, r, 0, Math.PI * 2);
+  g.clip();
+  bands(g, look.id, r);
+  g.restore();
+  shadeIcon(buffer, r, look.phaseFraction, look.sunAngle, terminatorSoftness(look.id));
   ctx.clearRect(0, 0, size, size);
   ctx.save();
   ctx.translate(size / 2, size / 2);
   if (look.id === "saturn") strokeRing(ctx, r, look.subLatDeg, "back");
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.clip();
-  bands(ctx, look.id, r);
-  paintNight(ctx, r, look.phaseFraction, look.sunAngle);
-  ctx.restore();
+  ctx.drawImage(buffer, -size / 2, -size / 2);
   if (look.id === "saturn") strokeRing(ctx, r, look.subLatDeg, "front");
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);

@@ -10,10 +10,12 @@ import {
   type Vec3,
 } from "./ephemeris";
 import { poleAngle } from "./diagrams";
+import { moonGeometry, moonMap, moonRoughness, sceneVector, tidalLockQuaternion } from "./moons";
+import { terminatorSoftness } from "./shade";
 import { planetTexture } from "./textures";
 
 function v3(v: Vec3): THREE.Vector3 {
-  return new THREE.Vector3(v.x, v.z, -v.y);
+  return sceneVector(v);
 }
 
 function worldToLocal(p: Vec3, basis: Basis): THREE.Vector3 {
@@ -140,10 +142,11 @@ export class PlanetStage {
   private readonly bumps = new Map<PlanetId, THREE.Texture>();
   private readonly loading = new Set<string>();
   private readonly loader = new THREE.TextureLoader();
-  private readonly moonGeo = new THREE.SphereGeometry(1, 24, 16);
+  private readonly moonRecords = new Map<string, THREE.Mesh>();
   private readonly shadowGeo = new THREE.CircleGeometry(1, 24);
   private readonly blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   private readonly limbUniform = { value: 0.45 };
+  private readonly twilightUniform = { value: 0.12 };
   private readonly sunLocalUniform = { value: new THREE.Vector3(1, 0, 0) };
   private readonly ringShadowUniform = { value: 0 };
   private readonly ringMapUniform = { value: null as THREE.Texture | null };
@@ -194,6 +197,7 @@ export class PlanetStage {
     this.bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
     this.bodyMat.onBeforeCompile = (shader) => {
       shader.uniforms.uLimb = this.limbUniform;
+      shader.uniforms.uTwilight = this.twilightUniform;
       shader.uniforms.uSunLocal = this.sunLocalUniform;
       shader.uniforms.uRingShadow = this.ringShadowUniform;
       shader.uniforms.uRingMap = this.ringMapUniform;
@@ -202,10 +206,27 @@ export class PlanetStage {
         .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLocalPos = position;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;\nuniform float uLimb;\nuniform vec3 uSunLocal;\nuniform float uRingShadow;\nuniform sampler2D uRingMap;")
+        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;\nuniform float uLimb;\nuniform float uTwilight;\nuniform vec3 uSunLocal;\nuniform float uRingShadow;\nuniform sampler2D uRingMap;")
         .replace(
           "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
           `vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+           {
+             float muL = dot(normalize(vLocalPos), normalize(uSunLocal));
+             float band = max(uTwilight, 0.08);
+             float floorLit = 0.05;
+             float t = (muL + band) / (1.0 + band);
+             float shade;
+             if (t <= 0.0) {
+               float tail = exp((muL + band) / (band * 1.35));
+               shade = floorLit * (0.35 + 0.65 * tail);
+             } else {
+               float x = min(1.0, t);
+               float lit = 0.5 - 0.5 * cos(3.14159265 * x);
+               shade = floorLit + (1.0 - floorLit) * lit;
+             }
+             float missing = max(0.0, shade - max(muL, 0.0));
+             outgoingLight += diffuseColor.rgb * missing * (1.55 + band * 1.8);
+           }
            float mu = saturate(dot(normalize(normal), normalize(geometryViewDir)));
            outgoingLight *= mix(0.72, 1.0, pow(mu, uLimb));
            if (uRingShadow > 0.5 && abs(uSunLocal.y) > 1e-4) {
@@ -341,14 +362,59 @@ export class PlanetStage {
     }
   }
 
+  private titanHaze(): THREE.Mesh {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      uniforms: { color: { value: new THREE.Color("#f0b15a") } },
+      vertexShader: `
+        varying vec3 vN;
+        varying vec3 vW;
+        void main() {
+          vec4 wpos = modelMatrix * vec4(position, 1.0);
+          vW = wpos.xyz;
+          vN = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wpos;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vN;
+        varying vec3 vW;
+        uniform vec3 color;
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vW);
+          float fres = pow(1.0 - max(dot(normalize(vN), viewDir), 0.0), 2.2);
+          gl_FragColor = vec4(color, fres * 0.9);
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1.16, 32, 24), mat);
+    mesh.renderOrder = 3;
+    return mesh;
+  }
+
+  private meshForMoon(name: string): THREE.Mesh {
+    const existing = this.moonRecords.get(name);
+    if (existing) return existing;
+    const map = new THREE.CanvasTexture(moonMap(name));
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    map.needsUpdate = true;
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map,
+      roughness: moonRoughness(name),
+      metalness: 0,
+    });
+    const mesh = new THREE.Mesh(moonGeometry(name), mat);
+    if (name === "Titan") mesh.add(this.titanHaze());
+    this.moonRoot.add(mesh);
+    this.moonRecords.set(name, mesh);
+    return mesh;
+  }
+
   private ensureMoons(count: number): void {
-    while (this.moonRoot.children.length < count) {
-      const mesh = new THREE.Mesh(
-        this.moonGeo,
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
-      );
-      this.moonRoot.add(mesh);
-    }
     while (this.shadowRoot.children.length < count) {
       const mesh = new THREE.Mesh(
         this.shadowGeo,
@@ -409,8 +475,9 @@ export class PlanetStage {
     this.bodyMat.map = this.photos.get(snap.id) ?? this.texture(snap.id);
     this.bodyMat.bumpMap = this.bumps.get(snap.id) ?? null;
     this.bodyMat.bumpScale = snap.id === "mars" ? 0.07 : snap.id === "mercury" ? 0.14 : 0;
-    this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.88 : snap.id === "venus" ? 0.5 : 0.66;
+    this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.88 : snap.id === "venus" ? 0.78 : 0.66;
     this.limbUniform.value = snap.id === "mercury" ? 0.35 : snap.id === "mars" ? 0.45 : 0.55;
+    this.twilightUniform.value = terminatorSoftness(snap.id);
     this.ringShadowUniform.value = snap.id === "saturn" ? 1 : 0;
     const sunLocal = sunDir.clone().transformDirection(this.group.matrixWorld.clone().invert());
     this.sunLocalUniform.value.copy(sunLocal);
@@ -425,15 +492,17 @@ export class PlanetStage {
     const radiusAu = p.radiusKm / AU_KM;
     this.ensureMoons(snap.moons.length);
     this.labels.length = 0;
+    const shown = new Set<string>();
+    const pole = v3(snap.north);
     snap.moons.forEach((moon, i) => {
-      const mesh = this.moonRoot.children[i] as THREE.Mesh;
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      mat.color.set(moon.color);
+      const mesh = this.meshForMoon(moon.name);
+      shown.add(moon.name);
       const world = v3(moon.position).multiplyScalar(1 / radiusAu);
       mesh.position.copy(world);
-      const display = Math.max((moon.radiusKm / p.radiusKm) * 2.4, 0.08);
+      const display = Math.max((moon.radiusKm / p.radiusKm) * 2.4, moon.name === "Phobos" || moon.name === "Deimos" ? 0.11 : 0.08);
       mesh.scale.setScalar(display);
       mesh.visible = true;
+      if (world.lengthSq() > 1e-12) tidalLockQuaternion(world, pole, mesh.quaternion);
       const shadow = this.shadowRoot.children[i] as THREE.Mesh;
       if (moon.shadow && moon.shadowOnDisk) {
         const local = worldToLocal(
@@ -455,7 +524,7 @@ export class PlanetStage {
           const lx = (projected.x * 0.5 + 0.5) * cssW;
           const ly = (-projected.y * 0.5 + 0.5) * cssH;
           const rightPad = mode === "mobile" ? 8 : 310;
-          const leftPad = mode === "mobile" ? 8 : 300;
+          const leftPad = mode === "mobile" ? 8 : 390;
           const bottomPad = mode === "mobile" ? 8 : 160;
           if (lx > leftPad && ly > 64 && lx < cssW - rightPad && ly < cssH - bottomPad) {
             this.labels.push({ name: moon.name, x: lx, y: ly });
@@ -463,8 +532,10 @@ export class PlanetStage {
         }
       }
     });
-    for (let i = snap.moons.length; i < this.moonRoot.children.length; i++) {
-      this.moonRoot.children[i]!.visible = false;
+    for (const [name, mesh] of this.moonRecords) {
+      if (!shown.has(name)) mesh.visible = false;
+    }
+    for (let i = snap.moons.length; i < this.shadowRoot.children.length; i++) {
       this.shadowRoot.children[i]!.visible = false;
     }
     this.renderer.render(this.scene, this.camera);

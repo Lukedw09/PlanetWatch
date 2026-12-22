@@ -50,13 +50,31 @@
         <p id="status">Loading…</p>
       </div>
 
-      <div id="distance" role="img" aria-label="Earth to planet distance">
-        <div class="earth" aria-hidden="true"></div>
-        <div class="track">
+      <div id="left-col">
+        <div id="orbit" class="panel">
+          <canvas id="orbit-canvas" aria-label="Planet orbit seen from above the ecliptic, with your place on Earth"></canvas>
+        </div>
+
+        <div id="distance" role="img" aria-label="Earth to planet distance">
           <div id="dist-caption"></div>
-          <div class="line"></div>
-          <div class="ticks" id="dist-ticks"></div>
-          <canvas id="dist-planet" width="36" height="36" aria-hidden="true"></canvas>
+          <div class="track-row">
+            <div class="earth" aria-hidden="true"></div>
+            <div class="track">
+              <div class="line"></div>
+              <div class="ticks" id="dist-ticks"></div>
+              <canvas id="dist-planet" width="36" height="36" aria-hidden="true"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div id="event">
+          <p id="event-title"></p>
+          <p id="event-sub"></p>
+        </div>
+        <canvas id="moons-canvas" aria-label="Moons east and west of the planet"></canvas>
+
+        <div id="dial" class="panel">
+          <canvas id="dial-2d" aria-label="Planet disk, pole, and phase"></canvas>
         </div>
       </div>
 
@@ -66,12 +84,6 @@
         <button type="button" role="tab" data-tab="readout" aria-selected="true">Data</button>
       </div>
 
-      <div id="orbit" class="panel">
-        <canvas id="orbit-canvas" aria-label="Planet orbit seen from above the ecliptic, with your place on Earth"></canvas>
-      </div>
-      <div id="dial" class="panel">
-        <canvas id="dial-2d" aria-label="Planet disk, pole, and moon positions"></canvas>
-      </div>
       <div id="readout" class="panel active"></div>
 
       <footer id="controls">
@@ -174,6 +186,15 @@
         </form>
       </div>
     </div>
+    <dialog id="explain">
+      <svg id="explain-leader" aria-hidden="true"></svg>
+      <div class="explain-card" id="explain-card">
+        <p class="kicker" id="explain-kicker"></p>
+        <h2 id="explain-title"></h2>
+        <p id="explain-body"></p>
+        <button type="button" id="explain-close">Close</button>
+      </div>
+    </dialog>
 
     <noscript>
       <p class="status">PlanetWatch needs JavaScript. Positions are computed in your browser.</p>
