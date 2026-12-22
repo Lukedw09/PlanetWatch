@@ -448,6 +448,13 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: 
   if (moons) paintMoonBar(ctx, w, 56, snap);
 }
 
+/** End labels stay inside the track so the Earth marker and the right edge do not cover them. */
+export function distanceTickAlign(fraction: number): "start" | "mid" | "end" {
+  if (fraction <= 0) return "start";
+  if (fraction >= 1) return "end";
+  return "mid";
+}
+
 export function updateDistance(snap: PlanetSnapshot): void {
   const ticks = document.getElementById("dist-ticks");
   const marker = document.getElementById("dist-planet") as HTMLCanvasElement | null;
@@ -470,7 +477,7 @@ export function updateDistance(snap: PlanetSnapshot): void {
     ticks.innerHTML = marks
       .map((f) => {
         const au = snap.minAu + (snap.maxAu - snap.minAu) * f;
-        return `<div class="tick" style="left:${f * 100}%"><span>${au.toFixed(1)}</span></div>`;
+        return `<div class="tick ${distanceTickAlign(f)}" style="left:${f * 100}%"><span>${au.toFixed(1)}</span></div>`;
       })
       .join("");
   }
