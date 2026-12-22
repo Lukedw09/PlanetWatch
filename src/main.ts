@@ -1,7 +1,6 @@
 import { seeingSentence, highlightRows } from "./copy";
 import { drawDial, drawOrbit, updateDistance } from "./diagrams";
 import {
-  DEFAULT_LOCATION,
   PLANETS,
   bestPlanetTonight,
   compass,
@@ -11,17 +10,28 @@ import {
   makeObserver,
   planetSnapshot,
   quickLook,
-  timezoneFor,
   type Location,
   type PlanetId,
   type PlanetSnapshot,
   type SeeLevel,
 } from "./ephemeris";
 import { drawPlanetIcon, setLiveFavicon } from "./icons";
+import { mountLocationPicker } from "./location-picker";
+import { observerZone, readStoredLocation, selectLocation, writeStoredLocation } from "./place";
 import { PlanetStage } from "./scene";
 import { fetchWeather, formatTemps, weatherName, weatherSvg, type Weather } from "./weather";
 
 const MAX_OFFSET = 8784 * 3600000;
+
+function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+const initialLocation = readStoredLocation(deviceStorage());
 const state = {
   planet: "jupiter" as PlanetId,
   offsetMs: 0,
@@ -29,10 +39,10 @@ const state = {
   reverse: false,
   rate: 86400,
   see: "eye" as SeeLevel,
-  location: loadLocation(),
+  location: initialLocation,
   picked: false,
   weather: null as Weather | null,
-  zone: "America/Los_Angeles",
+  zone: observerZone(initialLocation, null),
 };
 
 const $ = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
@@ -42,6 +52,7 @@ let detail: PlanetSnapshot | null = null;
 let lastDetail = 0;
 let lastStamp = performance.now();
 let weatherAbort: AbortController | null = null;
+let weatherEpoch = 0;
 
 function simDate(): Date {
   return new Date(Date.now() + state.offsetMs);
@@ -49,23 +60,6 @@ function simDate(): Date {
 
 function observer() {
   return makeObserver(state.location);
-}
-
-function loadLocation(): Location {
-  try {
-    const raw = localStorage.getItem("planetwatch.location");
-    if (!raw) return { ...DEFAULT_LOCATION };
-    const parsed = JSON.parse(raw) as Partial<Location>;
-    if (typeof parsed.lat !== "number" || typeof parsed.lon !== "number") return { ...DEFAULT_LOCATION };
-    return {
-      name: typeof parsed.name === "string" && parsed.name ? parsed.name : "Your location",
-      lat: parsed.lat,
-      lon: parsed.lon,
-      elevation: typeof parsed.elevation === "number" ? parsed.elevation : 0,
-    };
-  } catch {
-    return { ...DEFAULT_LOCATION };
-  }
 }
 
 function layoutMode(): "desktop" | "mobile" {
@@ -238,11 +232,7 @@ function refreshDetail(force = false): void {
     night: true,
     events: state.planet === "jupiter",
   });
-  state.zone = state.weather?.ok
-    ? state.weather.timezone
-    : state.location.name === "Los Angeles"
-      ? "America/Los_Angeles"
-      : timezoneFor(state.location.lon, null);
+  state.zone = observerZone(state.location, state.weather?.ok ? state.weather.timezone : null);
   document.title = `${detail.name} · PlanetWatch`;
   document.body.dataset.planet = detail.id;
   setLiveFavicon(detail);
@@ -312,15 +302,32 @@ function setTab(tab: string): void {
 async function loadWeather(): Promise<void> {
   weatherAbort?.abort();
   weatherAbort = new AbortController();
+  const signal = weatherAbort.signal;
+  const epoch = ++weatherEpoch;
   state.weather = null;
-  const result = await fetchWeather(state.location.lat, state.location.lon, weatherAbort.signal);
-  if (weatherAbort.signal.aborted) return;
+  const result = await fetchWeather(state.location.lat, state.location.lon, signal);
+  if (signal.aborted || epoch !== weatherEpoch) return;
   state.weather = result;
-  if (result.ok) state.zone = result.timezone;
+  state.zone = observerZone(state.location, result.ok ? result.timezone : null);
   if (detail) {
     paintReadout(detail);
     paintMenu();
   }
+}
+
+function useLocation(choice: Location): void {
+  const next = selectLocation(choice);
+  if (!next) return;
+  state.location = next;
+  const box = deviceStorage();
+  if (box) writeStoredLocation(box, next);
+  state.weather = null;
+  state.zone = observerZone(next, null);
+  $("#loc-note").textContent = "Location stays on this device.";
+  if (!state.picked) state.planet = bestPlanetTonight(simDate(), observer());
+  syncChrome();
+  void loadWeather();
+  refreshDetail(true);
 }
 
 function wire(): void {
@@ -329,7 +336,16 @@ function wire(): void {
   $(".mw-close").addEventListener("click", closeMenu);
   $(".mw-backdrop").addEventListener("click", closeMenu);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$<HTMLElement>("#drawer").hidden) closeMenu();
+    if (event.key !== "Escape") return;
+    if (!$<HTMLElement>("#loc-layer").hidden) return;
+    if (!$<HTMLElement>("#drawer").hidden) closeMenu();
+  });
+  mountLocationPicker({
+    layer: $<HTMLElement>("#loc-layer"),
+    picker: $<HTMLElement>("#loc-picker"),
+    toggle: $<HTMLButtonElement>("#loc-change"),
+    current: () => state.location,
+    onPlace: (place) => useLocation(place),
   });
   $("#tabs").addEventListener("click", (event) => {
     const btn = (event.target as HTMLElement).closest("button");
@@ -377,18 +393,12 @@ function wire(): void {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        state.location = {
+        useLocation({
           name: "Your location",
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
           elevation: pos.coords.altitude ?? 0,
-        };
-        localStorage.setItem("planetwatch.location", JSON.stringify(state.location));
-        $("#loc-note").textContent = "Location stays on this device.";
-        if (!state.picked) state.planet = bestPlanetTonight(simDate(), observer());
-        syncChrome();
-        void loadWeather();
-        refreshDetail(true);
+        });
       },
       () => {
         $("#loc-note").textContent = "Location stays on this device. Permission was blocked.";
@@ -412,8 +422,7 @@ function boot(): void {
   const status = $<HTMLElement>("#status");
   status.hidden = false;
   status.textContent = "Finding tonight’s planet…";
-  state.zone =
-    state.location.name === "Los Angeles" ? "America/Los_Angeles" : timezoneFor(state.location.lon, null);
+  state.zone = observerZone(state.location, null);
   state.planet = bestPlanetTonight(simDate(), observer());
   void loadWeather();
   refreshDetail(true);

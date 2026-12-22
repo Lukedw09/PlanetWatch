@@ -4,7 +4,7 @@ Live views of Mercury, Venus, Mars, Jupiter, Saturn, Uranus, and Neptune from yo
 
 PlanetWatch is a static site. Positions, phases, Jupiter’s moons, and Saturn’s ring tilt are computed in the browser with [astronomy-engine](https://github.com/cosinekitty/astronomy). The globes use equirectangular maps from [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0), based on NASA imagery, with NASA/USGS MOLA relief on Mars and crater relief shaded from the MESSENGER mosaic on Mercury. A procedural texture shows immediately if a map is still loading. Current cloud cover and temperature come from [Open-Meteo](https://open-meteo.com/) when the network allows.
 
-The default observer is Los Angeles (34.0522° N, 118.2437° W). **Use my location** keeps the fix on this device only.
+The default observer is Los Angeles (34.0522° N, 118.2437° W). **Change** searches for a city, or takes a latitude and longitude. **Use my location** reads the browser’s location. Either way the place stays on this device, and rise, highest, set, and best hour use that place’s time zone beside Universal Time.
 
 ## Scripts
 
