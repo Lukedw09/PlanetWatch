@@ -493,7 +493,8 @@ export class PlanetStage {
     this.camera.aspect = cssW / cssH;
     const p = profile(snap.id);
     const angScale = Math.min(1.32, Math.max(0.74, Math.sqrt(snap.angularDiameterArcsec / p.refArcsec)));
-    let bodyPx = Math.min(cssW, cssH) * (mode === "mobile" ? 0.38 : 0.22) * angScale;
+    const framePx = mode === "mobile" ? cssH : Math.min(cssW, cssH);
+    let bodyPx = framePx * (mode === "mobile" ? 0.38 : 0.22) * angScale;
     if (snap.id === "saturn") {
       const pa = poleAngle(snap.north, snap.toEarth);
       const opening = Math.abs(Math.sin((snap.subLatDeg * Math.PI) / 180));
@@ -501,7 +502,8 @@ export class PlanetStage {
       const vertNeed = Math.max(1.15, outer * Math.abs(Math.sin(pa)) * (0.25 + opening));
       const horizNeed = Math.max(1.15, outer * Math.abs(Math.cos(pa)));
       const halfH = (cssH / 2) / bodyPx;
-      const halfW = (cssW / 2) / bodyPx;
+      const fitW = mode === "mobile" ? cssH : cssW;
+      const halfW = (fitW / 2) / bodyPx;
       const fit = Math.min(halfH / vertNeed, halfW / horizNeed);
       if (fit < 1) bodyPx *= fit * 0.96;
     }
