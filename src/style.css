@@ -583,10 +583,12 @@ body[data-planet="saturn"] #dist-planet {
     flex-wrap: wrap;
   }
   #stage {
-    width: min(78vw, 340px);
+    width: 100%;
+    max-width: 100%;
     height: min(78vw, 340px);
-    margin: 2px auto 0;
+    margin: 2px 0 0;
     pointer-events: none;
+    overflow: hidden;
   }
   #distance { padding: 4px 12px 8px; }
   #dist-caption { font-size: 11px; }
