@@ -10,12 +10,12 @@ import {
   type Vec3,
 } from "./ephemeris";
 import { poleAngle } from "./diagrams";
-import { moonGeometry, moonMap, moonRoughness } from "./moons";
+import { moonGeometry, moonMap, moonRoughness, sceneVector, tidalLockQuaternion } from "./moons";
 import { terminatorSoftness } from "./shade";
 import { planetTexture } from "./textures";
 
 function v3(v: Vec3): THREE.Vector3 {
-  return new THREE.Vector3(v.x, v.z, -v.y);
+  return sceneVector(v);
 }
 
 function worldToLocal(p: Vec3, basis: Basis): THREE.Vector3 {
@@ -143,8 +143,6 @@ export class PlanetStage {
   private readonly loading = new Set<string>();
   private readonly loader = new THREE.TextureLoader();
   private readonly moonRecords = new Map<string, THREE.Mesh>();
-  private readonly moonRadial = new THREE.Vector3();
-  private readonly moonAxis = new THREE.Vector3(1, 0, 0);
   private readonly shadowGeo = new THREE.CircleGeometry(1, 24);
   private readonly blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   private readonly limbUniform = { value: 0.45 };
@@ -495,6 +493,7 @@ export class PlanetStage {
     this.ensureMoons(snap.moons.length);
     this.labels.length = 0;
     const shown = new Set<string>();
+    const pole = v3(snap.north);
     snap.moons.forEach((moon, i) => {
       const mesh = this.meshForMoon(moon.name);
       shown.add(moon.name);
@@ -503,10 +502,7 @@ export class PlanetStage {
       const display = Math.max((moon.radiusKm / p.radiusKm) * 2.4, moon.name === "Phobos" || moon.name === "Deimos" ? 0.11 : 0.08);
       mesh.scale.setScalar(display);
       mesh.visible = true;
-      if (world.lengthSq() > 1e-12) {
-        this.moonRadial.copy(world).normalize();
-        mesh.quaternion.setFromUnitVectors(this.moonAxis, this.moonRadial);
-      }
+      if (world.lengthSq() > 1e-12) tidalLockQuaternion(world, pole, mesh.quaternion);
       const shadow = this.shadowRoot.children[i] as THREE.Mesh;
       if (moon.shadow && moon.shadowOnDisk) {
         const local = worldToLocal(
