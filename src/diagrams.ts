@@ -82,11 +82,13 @@ export function drawOrbit(
   const planetAng = Math.atan2(planet.y, planet.x);
   const caption = opts?.caption ?? false;
   const captionH = caption ? 34 : 0;
-  const pad = 28;
-  const fit = Math.max(radii.earth, radii.planet);
-  const s = (Math.max(40, Math.min(w, h - captionH) - pad * 2) * 0.5) / fit;
+  const fit = Math.max(radii.earth, radii.planet) || 1;
+  // Medium desktop map: about 180px across, centered, and never larger than the slot.
+  const span = Math.max(64, Math.min(w - 12, h - captionH - 8) - 44);
+  const diameter = Math.min(180, span);
+  const s = diameter / 2 / fit;
   const cx = w * 0.5;
-  const cy = captionH * 0.5 + (h - captionH) * 0.5;
+  const cy = captionH + (h - captionH) * 0.5;
   const at = (angle: number, radius: number): [number, number] => [
     cx + Math.cos(angle) * radius * s,
     cy - Math.sin(angle) * radius * s,
@@ -353,8 +355,10 @@ function drawTickRing(ctx: CanvasRenderingContext2D, radius: number): void {
 function compassFit(limit: number, saturn: boolean): { r: number; tick: number } {
   const labelPad = 28;
   if (saturn) {
-    const r = Math.max(12, (limit - labelPad - 4) / 2.16);
-    return { r, tick: r * 2.12 + 4 };
+    // Keep the ring stroke inside the degree circle, with room for the labels.
+    const r = Math.max(12, (limit - labelPad) / 2.45);
+    const ringReach = r * 2.12 + Math.max(3, r * 0.2) / 2;
+    return { r, tick: ringReach + 6 };
   }
   const r = Math.max(18, limit - labelPad);
   return { r, tick: r + 3 };
@@ -387,7 +391,7 @@ function paintCompass(ctx: CanvasRenderingContext2D, snap: PlanetSnapshot, cx: n
 /** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
 function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap: PlanetSnapshot): void {
   if (snap.moons.length === 0 || w < 2 || h < 2) return;
-  const y = 16;
+  const y = Math.max(12, Math.min(16, h * 0.24));
   const left = 16;
   const right = w - 16;
   const mid = (left + right) / 2;
@@ -430,7 +434,8 @@ function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap:
     }
     ctx.fillStyle = "#fcfcfc";
     ctx.font = "10px Segoe UI, Helvetica, sans-serif";
-    const labelY = Math.min(h - 3, y + 15 + level * 18);
+    const step = h < 80 ? 13 : 16;
+    const labelY = Math.min(h - 2, y + 13 + level * step);
     ctx.fillText(m.name, x, labelY);
   }
 }

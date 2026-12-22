@@ -23,17 +23,17 @@ export interface HudLayout {
   readout: Box;
 }
 
-const COL_TOP = 46;
-const COL_BOTTOM = 42;
+const COL_TOP = 48;
+const COL_BOTTOM = 44;
 const COL_LEFT = 16;
-const GAP = 8;
-const DIST_H = 56;
-const EVENT_H = 40;
-const MOON_H = 88;
-const ORBIT_MIN = 108;
-const ORBIT_PREF = 248;
-const DIAL_MIN = 128;
-const DIAL_PREF = 214;
+const GAP = 6;
+const DIST_H = 46;
+const EVENT_H = 32;
+const MOON_H = 72;
+const ORBIT_MIN = 200;
+const ORBIT_PREF = 228;
+const DIAL_MIN = 220;
+const DIAL_PREF = 240;
 
 export function controlsWidth(vw: number): number {
   if (vw <= 1200) return Math.min(460, Math.max(240, vw - 480));
@@ -53,15 +53,12 @@ function reservedChrome(): number {
 
 /**
  * Orbit height and compass side, identical for every planet.
- * The budget always includes the moon strip, so Mars, Jupiter, and Saturn
- * do not shrink the two diagrams. The orbit gives up height before the compass does.
+ * The compass stays at its large desktop side. The orbit keeps a medium
+ * height and gives up space first, so a shorter window does not squash the dial.
  */
 export function diagramSizes(room: number, colW: number): { orbitH: number; dial: number } {
   let dial = Math.min(DIAL_PREF, Math.max(0, colW));
-  const orbitRoom = Math.max(0, room - dial);
-  // The compass keeps its fixed side. Spare column height goes to the orbit map,
-  // up to a square the width of the column, so the circles are not stranded in a short bar.
-  let orbitH = Math.min(Math.max(ORBIT_PREF, Math.min(colW, orbitRoom)), orbitRoom);
+  let orbitH = Math.min(ORBIT_PREF, Math.max(0, room - dial));
   const excess = orbitH + dial - room;
   if (excess > 0) {
     const orbitCut = Math.min(excess, Math.max(0, orbitH - ORBIT_MIN));

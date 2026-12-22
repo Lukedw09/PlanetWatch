@@ -36,10 +36,12 @@ describe("left column layout", () => {
         expect(layout.dial.y + layout.dial.h).toBeLessThanOrEqual(vh - 36);
         expect(layout.controls.x - (layout.dial.x + layout.dial.w)).toBeGreaterThanOrEqual(24);
         expect(layout.dial.w).toBe(layout.dial.h);
-        expect(layout.dial.w).toBe(214);
+        expect(layout.dial.w).toBeGreaterThanOrEqual(220);
+        expect(layout.dial.w).toBeLessThanOrEqual(240);
         const stackBottom = Math.max(layout.moons.y + layout.moons.h, layout.event.y + layout.event.h, layout.distance.y + layout.distance.h);
-        expect(layout.dial.y).toBeGreaterThanOrEqual(stackBottom + 8);
-        expect(layout.distance.y).toBeGreaterThanOrEqual(layout.orbit.y + layout.orbit.h + 8);
+        expect(layout.dial.y).toBeGreaterThanOrEqual(stackBottom + 6);
+        expect(layout.distance.y).toBeGreaterThanOrEqual(layout.orbit.y + layout.orbit.h + 6);
+        expect(layout.orbit.y).toBeGreaterThanOrEqual(46);
       }
     }
   });
@@ -53,22 +55,25 @@ describe("left column layout", () => {
         expect(layout.dial).toEqual(first!.dial);
       }
       expect(first!.dial.w).toBe(first!.dial.h);
-      expect(first!.dial.w).toBe(214);
-      expect(first!.orbit.h).toBeGreaterThanOrEqual(190);
+      expect(first!.dial.w).toBe(240);
+      expect(first!.orbit.h).toBeGreaterThanOrEqual(200);
+      expect(first!.orbit.h).toBeLessThanOrEqual(228);
       expect(first!.orbit.w).toBeGreaterThan(first!.dial.w);
     }
-    const desktop = leftColumnLayout(1440, 900, { hasEvent: true, hasMoons: true });
-    expect(desktop.dial).toEqual({ x: 16, y: 644, w: 214, h: 214 });
-    expect(desktop.orbit.h).toBe(360);
-    expect(desktop.orbit.w).toBe(360);
-    expect(desktop.orbit.y).toBe(46);
+    for (const [vw, vh] of [[1440, 900], [1280, 800]] as const) {
+      const desktop = leftColumnLayout(vw, vh, { hasEvent: true, hasMoons: true });
+      expect(desktop.dial.w).toBe(240);
+      expect(desktop.dial.h).toBe(240);
+      expect(desktop.orbit.h).toBe(228);
+    }
   });
 
-  it("gives spare height to the orbit and leaves the compass at its fixed size", () => {
-    expect(diagramSizes(596, 360)).toEqual({ orbitH: 360, dial: 214 });
-    expect(diagramSizes(496, 340)).toEqual({ orbitH: 282, dial: 214 });
-    const tight = diagramSizes(416, 340);
-    expect(tight).toEqual({ orbitH: 202, dial: 214 });
-    expect(tight.orbitH + tight.dial).toBeLessThanOrEqual(416);
+  it("keeps a medium orbit and a large compass, shrinking the orbit before the dial", () => {
+    expect(diagramSizes(640, 360)).toEqual({ orbitH: 228, dial: 240 });
+    expect(diagramSizes(542, 340)).toEqual({ orbitH: 228, dial: 240 });
+    const tight = diagramSizes(460, 340);
+    expect(tight.dial).toBe(240);
+    expect(tight.orbitH).toBe(220);
+    expect(tight.orbitH + tight.dial).toBeLessThanOrEqual(460);
   });
 });
