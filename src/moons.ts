@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { PlanetId } from "./ephemeris";
 
 /** Full diameters in kilometers, x (long) × y × z. */
 const PHOBOS_AXES: [number, number, number] = [27, 22, 18];
@@ -188,13 +189,10 @@ export function shapeRelief(spec: PotatoSpec): { axes: [number, number, number];
   return { axes: semiAxes(spec.axes), relief };
 }
 
-const ROUND = new Set(["Io", "Europa", "Ganymede", "Callisto", "Tethys", "Dione", "Rhea", "Titan"]);
-
 export function moonGeometry(name: string): THREE.BufferGeometry {
   if (name === "Phobos") return buildPotato(PHOBOS_SPEC);
   if (name === "Deimos") return buildPotato(DEIMOS_SPEC);
-  const segments = ROUND.has(name) ? 40 : 28;
-  return new THREE.SphereGeometry(1, segments, Math.round(segments * 0.7));
+  return new THREE.SphereGeometry(1, 64, 40);
 }
 
 export function moonRoughness(name: string): number {
@@ -224,190 +222,49 @@ export function moonRoughness(name: string): number {
   }
 }
 
-interface Paint {
-  ctx: CanvasRenderingContext2D;
-  w: number;
-  h: number;
+/** Spacecraft albedo used until the equirectangular file has loaded. */
+export interface MoonTexture {
+  name: string;
+  planet: PlanetId;
+  url: string;
+  bumpUrl: string | null;
+  /** Subtle relief. Titan's haze has no bump map. */
+  bumpScale: number;
+  fallback: string;
 }
 
-function dot(p: Paint, x: number, y: number, r: number, color: string): void {
-  p.ctx.fillStyle = color;
-  p.ctx.beginPath();
-  p.ctx.arc(x, y, r, 0, Math.PI * 2);
-  p.ctx.fill();
+/**
+ * Public-domain USGS Astrogeology / NASA mosaics in `public/textures/moons/`.
+ * Galilean maps are 2048×1024. Saturn and Mars maps are 1024×512.
+ * Files load only for the planet on screen.
+ */
+export const MOON_TEXTURES: readonly MoonTexture[] = [
+  { name: "Io", planet: "jupiter", url: "/textures/moons/io.webp", bumpUrl: "/textures/moons/io_bump.webp", bumpScale: 0.05, fallback: "#e2a33a" },
+  { name: "Europa", planet: "jupiter", url: "/textures/moons/europa.webp", bumpUrl: "/textures/moons/europa_bump.webp", bumpScale: 0.026, fallback: "#f4f7fb" },
+  { name: "Ganymede", planet: "jupiter", url: "/textures/moons/ganymede.webp", bumpUrl: "/textures/moons/ganymede_bump.webp", bumpScale: 0.042, fallback: "#b7a48a" },
+  { name: "Callisto", planet: "jupiter", url: "/textures/moons/callisto.webp", bumpUrl: "/textures/moons/callisto_bump.webp", bumpScale: 0.058, fallback: "#6e655c" },
+  { name: "Tethys", planet: "saturn", url: "/textures/moons/tethys.webp", bumpUrl: "/textures/moons/tethys_bump.webp", bumpScale: 0.044, fallback: "#f7f4ee" },
+  { name: "Dione", planet: "saturn", url: "/textures/moons/dione.webp", bumpUrl: "/textures/moons/dione_bump.webp", bumpScale: 0.04, fallback: "#e7e2d8" },
+  { name: "Rhea", planet: "saturn", url: "/textures/moons/rhea.webp", bumpUrl: "/textures/moons/rhea_bump.webp", bumpScale: 0.05, fallback: "#d4cdc2" },
+  { name: "Titan", planet: "saturn", url: "/textures/moons/titan.webp", bumpUrl: null, bumpScale: 0, fallback: "#e2a84a" },
+  { name: "Phobos", planet: "mars", url: "/textures/moons/phobos.webp", bumpUrl: "/textures/moons/phobos_bump.webp", bumpScale: 0.032, fallback: "#4a433c" },
+  { name: "Deimos", planet: "mars", url: "/textures/moons/deimos.webp", bumpUrl: "/textures/moons/deimos_bump.webp", bumpScale: 0.026, fallback: "#8a8074" },
+];
+
+export function moonTextureFor(name: string): MoonTexture | undefined {
+  return MOON_TEXTURES.find((moon) => moon.name === name);
 }
 
-function paintIo(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#e2a33a";
-  ctx.fillRect(0, 0, w, h);
-  const blobs: [number, number, number, string][] = [
-    [0.18, 0.42, 0.16, "#f2d48a"],
-    [0.46, 0.3, 0.12, "#c44728"],
-    [0.62, 0.55, 0.2, "#f0e2a4"],
-    [0.78, 0.38, 0.1, "#8d2c1c"],
-    [0.3, 0.7, 0.14, "#d4552a"],
-    [0.88, 0.72, 0.11, "#5a3a28"],
-    [0.1, 0.2, 0.08, "#f6e7b0"],
-  ];
-  for (const [u, v, r, color] of blobs) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.ellipse(u * w, v * h, r * w, r * h * 0.7, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  for (let i = 0; i < 28; i++) {
-    dot(p, hash(i * 3) * w, hash(i * 5 + 2) * h, 2 + hash(i + 9) * 7, hash(i) > 0.5 ? "#f4e2a0" : "#6a3018");
-  }
+export function moonTexturesForPlanet(planet: PlanetId): MoonTexture[] {
+  return MOON_TEXTURES.filter((moon) => moon.planet === planet);
 }
 
-function paintEuropa(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#f4f7fb";
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = "rgba(168, 90, 72, 0.8)";
-  ctx.lineWidth = 2.2;
-  for (let i = 0; i < 9; i++) {
-    ctx.beginPath();
-    const y = (0.12 + i * 0.09) * h;
-    ctx.moveTo(0, y);
-    ctx.bezierCurveTo(w * 0.3, y + (i % 2 ? -18 : 16), w * 0.62, y + (i % 2 ? 22 : -14), w, y + 6);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = "rgba(120, 70, 58, 0.55)";
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.2, 0);
-  ctx.bezierCurveTo(w * 0.35, h * 0.4, w * 0.15, h * 0.7, w * 0.4, h);
-  ctx.stroke();
-}
-
-function paintGanymede(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#c8b59a";
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "#6e6258";
-  ctx.fillRect(0, h * 0.15, w * 0.42, h * 0.7);
-  ctx.fillStyle = "#e4d8c4";
-  ctx.beginPath();
-  ctx.ellipse(w * 0.68, h * 0.42, w * 0.22, h * 0.28, -0.4, 0, Math.PI * 2);
-  ctx.fill();
-  for (let i = 0; i < 40; i++) {
-    dot(p, hash(i + 4) * w, hash(i * 7) * h, 1.5 + hash(i * 2) * 4, "rgba(40,30,24,0.35)");
-  }
-}
-
-function paintCallisto(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#4a433c";
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 90; i++) {
-    const x = hash(i * 11) * w;
-    const y = hash(i * 13 + 1) * h;
-    const r = 2 + hash(i * 17) * 8;
-    dot(p, x, y, r, "rgba(20,16,14,0.45)");
-    dot(p, x, y, r * 0.45, hash(i) > 0.7 ? "#a89880" : "#6a5e52");
-  }
-}
-
-function paintIce(p: Paint, base: string, cracks: string, craters: number): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = cracks;
-  ctx.lineWidth = 1.1;
-  for (let i = 0; i < 6; i++) {
-    ctx.beginPath();
-    ctx.moveTo(hash(i) * w, hash(i + 3) * h);
-    ctx.lineTo(hash(i + 8) * w, hash(i + 12) * h);
-    ctx.stroke();
-  }
-  for (let i = 0; i < craters; i++) {
-    dot(p, hash(i * 19) * w, hash(i * 23) * h, 1 + hash(i) * 3, "rgba(80,90,100,0.28)");
-  }
-}
-
-function paintTitan(p: Paint): void {
-  const { ctx, w, h } = p;
-  const grd = ctx.createLinearGradient(0, 0, 0, h);
-  grd.addColorStop(0, "#f0c27a");
-  grd.addColorStop(0.45, "#e09a45");
-  grd.addColorStop(1, "#c47a32");
-  ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "rgba(255, 220, 160, 0.28)";
-  ctx.fillRect(0, h * 0.3, w, h * 0.08);
-  ctx.fillStyle = "rgba(120, 70, 30, 0.18)";
-  ctx.fillRect(0, h * 0.62, w, h * 0.1);
-}
-
-function paintPhobos(p: Paint): void {
-  const { ctx, w, h } = p;
-  ctx.fillStyle = "#3a342e";
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 70; i++) {
-    dot(p, hash(i * 9) * w, hash(i * 4) * h, 1 + hash(i) * 5, hash(i + 2) > 0.6 ? "#2a2622" : "#5c5348");
-  }
-  ctx.fillStyle = "#241e1a";
-  ctx.beginPath();
-  ctx.ellipse(w * 0.52, h * 0.5, w * 0.16, h * 0.28, 0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#6a5e52";
-  ctx.lineWidth = 3;
-  ctx.stroke();
-}
-
-function paintDeimos(p: Paint): void {
-  const { ctx, w, h } = p;
-  const grd = ctx.createLinearGradient(0, 0, w, h);
-  grd.addColorStop(0, "#8d8478");
-  grd.addColorStop(1, "#6e665c");
-  ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 24; i++) {
-    dot(p, hash(i * 3) * w, hash(i * 8) * h, 2 + hash(i) * 6, "rgba(60,54,48,0.25)");
-  }
-}
-
+/** Flat stand-in canvas. The stage shows `fallback` until the mosaic file loads. */
 export function paintMoonMap(name: string, canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const p = { ctx, w: canvas.width, h: canvas.height };
-  switch (name) {
-    case "Io":
-      paintIo(p);
-      break;
-    case "Europa":
-      paintEuropa(p);
-      break;
-    case "Ganymede":
-      paintGanymede(p);
-      break;
-    case "Callisto":
-      paintCallisto(p);
-      break;
-    case "Titan":
-      paintTitan(p);
-      break;
-    case "Tethys":
-      paintIce(p, "#f7f4ee", "rgba(170,190,200,0.7)", 8);
-      break;
-    case "Dione":
-      paintIce(p, "#e7e2d8", "rgba(140,150,160,0.65)", 16);
-      break;
-    case "Rhea":
-      paintIce(p, "#d4cdc2", "rgba(90,90,96,0.4)", 30);
-      break;
-    case "Phobos":
-      paintPhobos(p);
-      break;
-    case "Deimos":
-      paintDeimos(p);
-      break;
-    default:
-      ctx.fillStyle = "#d9d4cc";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
+  ctx.fillStyle = moonTextureFor(name)?.fallback ?? "#d9d4cc";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
 const textures = new Map<string, HTMLCanvasElement>();
