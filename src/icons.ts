@@ -109,24 +109,39 @@ function shadeIcon(canvas: HTMLCanvasElement, r: number, fraction: number, sunAn
   ctx.putImageData(img, 0, 0);
 }
 
-function strokeRing(
+/** Saturn distance-bar / menu icon. The ring stays inside `size` and the globe is centered. */
+export function saturnIconGeometry(size: number, tiltDeg: number): { globe: number; rx: number; ry: number } {
+  const pad = Math.max(1.2, size * 0.035);
+  const rx = size / 2 - pad;
+  const globe = rx / 2.05;
+  const opening = Math.abs(Math.sin((tiltDeg * Math.PI) / 180));
+  const ry = Math.max(size * 0.028, rx * opening);
+  return { globe, rx, ry };
+}
+
+function fillIconRing(
   ctx: CanvasRenderingContext2D,
-  r: number,
+  geo: { globe: number; rx: number; ry: number },
   tiltDeg: number,
   which: "back" | "front",
 ): void {
-  const rx = r * 2.15;
-  const opening = Math.max(0.04, Math.abs(Math.sin((tiltDeg * Math.PI) / 180)));
-  const ry = rx * opening;
+  const inner = Math.max(geo.globe * 1.16, geo.rx * 0.58);
+  const outer = geo.rx;
+  const scaleY = geo.ry / geo.rx;
+  const frontSouth = tiltDeg >= 0;
+  const dirY = which === "front" ? (frontSouth ? 1 : -1) : frontSouth ? -1 : 1;
+  ctx.save();
   ctx.beginPath();
-  if (which === "back") ctx.ellipse(0, 0, rx, ry, 0, Math.PI, Math.PI * 2);
-  else ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI);
-  ctx.strokeStyle = "rgba(236, 214, 170, 0.92)";
-  ctx.lineWidth = Math.max(1.4, r * 0.16);
-  ctx.stroke();
-  ctx.strokeStyle = "rgba(0,0,0,0.55)";
-  ctx.lineWidth = Math.max(0.8, r * 0.045);
-  ctx.stroke();
+  const R = outer * 4;
+  ctx.rect(-R, dirY > 0 ? -0.6 : -R, R * 2, R + 0.6);
+  ctx.clip();
+  ctx.scale(1, Math.max(0.04, scaleY));
+  ctx.beginPath();
+  ctx.arc(0, 0, outer, 0, Math.PI * 2);
+  ctx.arc(0, 0, inner, 0, Math.PI * 2, true);
+  ctx.fillStyle = which === "front" ? "rgba(244, 226, 196, 0.96)" : "rgba(186, 164, 128, 0.78)";
+  ctx.fill("evenodd");
+  ctx.restore();
 }
 
 export function drawPlanetIcon(
@@ -134,7 +149,9 @@ export function drawPlanetIcon(
   size: number,
   look: Pick<QuickLook, "id" | "phaseFraction" | "sunAngle" | "subLatDeg">,
 ): void {
-  const r = size * 0.3;
+  const saturn = look.id === "saturn";
+  const geo = saturn ? saturnIconGeometry(size, look.subLatDeg) : null;
+  const r = geo ? geo.globe : size * 0.32;
   const buffer = iconBuffer(size);
   const g = buffer.getContext("2d");
   if (!g) return;
@@ -150,9 +167,10 @@ export function drawPlanetIcon(
   ctx.clearRect(0, 0, size, size);
   ctx.save();
   ctx.translate(size / 2, size / 2);
-  if (look.id === "saturn") strokeRing(ctx, r, look.subLatDeg, "back");
+  ctx.imageSmoothingEnabled = true;
+  if (geo) fillIconRing(ctx, geo, look.subLatDeg, "back");
   ctx.drawImage(buffer, -size / 2, -size / 2);
-  if (look.id === "saturn") strokeRing(ctx, r, look.subLatDeg, "front");
+  if (geo) fillIconRing(ctx, geo, look.subLatDeg, "front");
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.strokeStyle = "rgba(255,255,255,0.28)";

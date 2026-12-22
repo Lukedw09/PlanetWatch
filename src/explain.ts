@@ -68,7 +68,7 @@ export function explanation(id: string, placeLabel: string, planet: string): Exp
     },
     pole: {
       title: "Pole tilt",
-      body: `Which way ${planet}'s north pole is tipped on the sky, and the latitude of the point facing Earth. A pole angle of 0° points the pole at celestial north. The angle grows from north toward the east. The cream line on the compass is this same direction, marked N. Sub-Earth latitude is positive when the north pole leans toward us, which is also the season we see on the globe.`,
+      body: `Which way ${planet}'s north pole is tipped on the sky, and the latitude of the point facing Earth. A pole angle of 0° points the pole at celestial north. The angle grows from north toward the east. The violet bar on the compass bezel is this same direction. Sub-Earth latitude is positive when the north pole leans toward us, which is also the season we see on the globe.`,
     },
     elongation: {
       title: "Elongation",
