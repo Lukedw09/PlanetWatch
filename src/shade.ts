@@ -1,24 +1,45 @@
 import type { PlanetId } from "./ephemeris";
 
 /**
+ * Residual nightside brightness on the 2D compass and icons, as an sRGB multiplier.
+ * Low enough that a crescent's dark limb stays a silhouette, not a gray disk.
+ */
+export const NIGHT_FLOOR = 0.018;
+
+/**
+ * Residual nightside fill in the 3D shader, in linear light.
+ * ACES + sRGB lift a 0.05 linear floor into a washed-out night face; this stays a dark-limb hint.
+ */
+export const SHADER_NIGHT_FLOOR = 0.008;
+
+/**
+ * Scale from terminator-shade units into linear light that matches the directional sun
+ * on a MeshStandardMaterial (intensity 3.7, Lambert BRDF 1/π).
+ */
+export const TWILIGHT_FILL = 3.7 / Math.PI;
+
+/** Smallest twilight width accepted by {@link terminatorShade}. */
+export const MIN_TWILIGHT_BAND = 0.02;
+
+/**
  * Width of the twilight band in N·L units.
- * Venus's cloud deck scatters light far past the geometric terminator.
+ * Venus's cloud deck scatters a few degrees past the geometric terminator.
  * Airless Mercury stays tight. The value is continuous — never a flat gray shelf.
  */
 export function terminatorSoftness(id: PlanetId): number {
   switch (id) {
     case "venus":
-      return 0.82;
+      return 0.2;
     case "mercury":
-      return 0.07;
+      return 0.05;
     case "mars":
-      return 0.16;
+      return 0.11;
     case "jupiter":
     case "saturn":
-      return 0.2;
+      return 0.16;
     case "uranus":
     case "neptune":
-      return 0.22;
+      return 0.15;
     default:
       return 0.14;
   }
@@ -31,8 +52,8 @@ export function terminatorSoftness(id: PlanetId): number {
  * There is no constant gray step and no hard clip to black.
  */
 export function terminatorShade(mu: number, softness: number): number {
-  const floor = 0.05;
-  const band = Math.max(0.08, softness);
+  const floor = NIGHT_FLOOR;
+  const band = Math.max(MIN_TWILIGHT_BAND, softness);
   const t = (mu + band) / (1 + band);
   if (t <= 0) {
     const tail = Math.exp((mu + band) / (band * 1.35));

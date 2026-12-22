@@ -18,7 +18,7 @@ import {
   sceneVector,
   tidalLockQuaternion,
 } from "./moons";
-import { terminatorSoftness } from "./shade";
+import { MIN_TWILIGHT_BAND, SHADER_NIGHT_FLOOR, TWILIGHT_FILL, terminatorSoftness } from "./shade";
 import { planetTexture } from "./textures";
 
 function v3(v: Vec3): THREE.Vector3 {
@@ -222,8 +222,8 @@ export class PlanetStage {
           `vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
            {
              float muL = dot(normalize(vLocalPos), normalize(uSunLocal));
-             float band = max(uTwilight, 0.08);
-             float floorLit = 0.05;
+             float band = max(uTwilight, ${MIN_TWILIGHT_BAND.toFixed(2)});
+             float floorLit = ${SHADER_NIGHT_FLOOR.toFixed(3)};
              float t = (muL + band) / (1.0 + band);
              float shade;
              if (t <= 0.0) {
@@ -235,7 +235,7 @@ export class PlanetStage {
                shade = floorLit + (1.0 - floorLit) * lit;
              }
              float missing = max(0.0, shade - max(muL, 0.0));
-             outgoingLight += diffuseColor.rgb * missing * (1.55 + band * 1.8);
+             outgoingLight += diffuseColor.rgb * missing * ${TWILIGHT_FILL.toFixed(4)};
            }
            float mu = saturate(dot(normalize(normal), normalize(geometryViewDir)));
            outgoingLight *= mix(0.72, 1.0, pow(mu, uLimb));
