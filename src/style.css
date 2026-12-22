@@ -123,6 +123,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 #left-col {
   position: absolute;
   z-index: 4;
+  overflow: visible;
   pointer-events: none;
 }
 #left-col > * { position: absolute; }
@@ -177,7 +178,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 9.5px;
+  bottom: 6.5px;
   height: 3px;
   background: linear-gradient(#cccca8, #cccca8) top / 100% 1px no-repeat, #483c18;
 }
@@ -212,9 +213,25 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   transform: translate(-50%, 0);
   z-index: 2;
 }
+body[data-planet="saturn"] #dist-planet {
+  width: 36px;
+  height: 36px;
+  bottom: -9px;
+}
 
-#orbit, #dial { z-index: 4; overflow: hidden; }
-#orbit canvas, #dial canvas, #moons-canvas { width: 100%; height: 100%; display: block; }
+#orbit { z-index: 4; overflow: hidden; }
+#dial { z-index: 4; overflow: visible; }
+#orbit canvas, #moons-canvas { width: 100%; height: 100%; display: block; }
+#dial canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  height: 100%;
+  transform: translate(-50%, -50%);
+  display: block;
+  pointer-events: none;
+}
 
 #event-title, #event-sub {
   margin: 0;

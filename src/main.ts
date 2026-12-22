@@ -1,6 +1,6 @@
 import { leaderLine, placeExplainCard } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
-import { drawDial, drawMoonBar, drawOrbit, poleAngle, updateDistance } from "./diagrams";
+import { drawDial, drawMoonBar, drawOrbit, poleAngle, saturnCenter, updateDistance } from "./diagrams";
 import {
   PLANETS,
   bestPlanetTonight,
@@ -347,7 +347,11 @@ let layoutKey = "";
 function applyLayout(snap: PlanetSnapshot): void {
   const mobile = layoutMode() === "mobile";
   document.body.dataset.moons = snap.moons.length > 0 ? "true" : "false";
-  const key = `${window.innerWidth}x${window.innerHeight}:${mobile}:${snap.moons.length > 0}:${hasEvent(snap)}`;
+  const ringKey =
+    snap.id === "saturn"
+      ? `${Math.round(snap.subLatDeg)}:${Math.round((poleAngle(snap.north, snap.toEarth) * 180) / Math.PI)}`
+      : "";
+  const key = `${window.innerWidth}x${window.innerHeight}:${mobile}:${snap.moons.length > 0}:${hasEvent(snap)}:${ringKey}`;
   if (key === layoutKey) return;
   layoutKey = key;
   if (mobile) {
@@ -367,7 +371,17 @@ function applyLayout(snap: PlanetSnapshot): void {
   place($("#distance"), plan.distance, plan.column);
   place($("#event"), plan.event, plan.column);
   place($("#moons-canvas"), plan.moons, plan.column);
-  place($("#dial"), plan.dial, plan.column);
+  const above = Math.max(plan.moons.y + plan.moons.h, plan.event.y + plan.event.h, plan.distance.y + plan.distance.h) + 4;
+  const dial =
+    snap.id === "saturn"
+      ? saturnCenter(
+          plan.dial,
+          { left: 8, top: above, right: plan.controls.x - 8, bottom: window.innerHeight - 8 },
+          snap.subLatDeg,
+          poleAngle(snap.north, snap.toEarth),
+        ).box
+      : plan.dial;
+  place($("#dial"), dial, plan.column);
 }
 
 function paintLive(snap: PlanetSnapshot): void {

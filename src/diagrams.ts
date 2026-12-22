@@ -1,13 +1,17 @@
 import { Body, EclipticLongitude, Equator, HelioDistance, SiderealTime } from "astronomy-engine";
 import {
   AU_KM,
+  SATURN_RING_OUTER_KM,
+  add,
   cross,
   dot,
   lengthOf,
   makeObserver,
   norm,
   profile,
+  projectSky,
   scale,
+  skyAxes,
   sub,
   type Location,
   type PlanetSnapshot,
@@ -309,83 +313,377 @@ function paintGlobe(ctx: CanvasRenderingContext2D, r: number, snap: PlanetSnapsh
   ctx.restore();
 }
 
-function strokeSaturnRings(ctx: CanvasRenderingContext2D, r: number, tiltDeg: number, half: "back" | "front"): void {
-  const rx = r * 2.12;
-  const ry = Math.max(1.2, rx * Math.abs(Math.sin((tiltDeg * Math.PI) / 180)));
-  ctx.beginPath();
-  if (half === "back") ctx.ellipse(0, 0, rx, ry, 0, Math.PI, Math.PI * 2);
-  else ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI);
-  ctx.strokeStyle = "rgba(236, 214, 176, 0.95)";
-  ctx.lineWidth = Math.max(3, r * 0.2);
-  ctx.stroke();
-  ctx.strokeStyle = "rgba(12, 10, 8, 0.9)";
-  ctx.lineWidth = Math.max(1.1, r * 0.045);
-  ctx.stroke();
+/** Outer A-ring radius divided by Saturn's equatorial radius. */
+export const SATURN_RING_RATIO = SATURN_RING_OUTER_KM / profile("saturn").radiusKm;
+
+export interface CompassMetrics {
+  globe: number;
+  bezelInner: number;
+  bezelOuter: number;
+  tickOuter: number;
+  poleOuter: number;
 }
 
-function drawTickRing(ctx: CanvasRenderingContext2D, radius: number): void {
-  ctx.save();
-  ctx.strokeStyle = "rgba(204, 204, 168, 0.7)";
-  ctx.fillStyle = "#9a9a9a";
-  ctx.font = "9px ui-monospace, Menlo, Consolas, monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  for (let deg = 0; deg < 360; deg += 10) {
-    const a = ((deg - 90) * Math.PI) / 180;
-    const major = deg % 30 === 0;
-    const inner = radius + (major ? 0 : 3);
-    const outer = radius + (major ? 8 : 5);
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
-    ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
-    ctx.lineWidth = major ? 1.3 : 0.7;
-    ctx.stroke();
-    if (major) {
-      const labelR = radius + 16;
-      ctx.fillText(String(deg), Math.cos(a) * labelR, Math.sin(a) * labelR);
+/**
+ * MoonWatch-style dial inside a box of radius `half`.
+ * The globe is the same size for every planet, Saturn included.
+ * The pole tick reaches just inside `half` so a 240px compass keeps its bezel.
+ */
+export function compassMetrics(half: number): CompassMetrics {
+  const poleOuter = half - 3;
+  const tickOuter = poleOuter - 2;
+  const bezelOuter = tickOuter - 5;
+  const bezelInner = bezelOuter - 11;
+  const globe = bezelInner - 5;
+  return { globe, bezelInner, bezelOuter, tickOuter, poleOuter };
+}
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  front: number;
+}
+
+/** Screen axes: +x right, +y down, celestial north up, east to the left. */
+export function poleScreen(paRad: number): { x: number; y: number } {
+  return { x: -Math.sin(paRad), y: -Math.cos(paRad) };
+}
+
+export function diskOverlay(north: Vec3, toEarth: Vec3, toSun: Vec3): {
+  pole: { x: number; y: number };
+  equator: ScreenPoint[];
+  subSolar: ScreenPoint;
+} {
+  const axes = skyAxes(north, toEarth);
+  const pole = norm(north);
+  let ref = cross(pole, norm(toEarth));
+  if (lengthOf(ref) < 1e-8) {
+    ref = Math.abs(pole.z) < 0.9 ? cross(pole, { x: 0, y: 0, z: 1 }) : cross(pole, { x: 1, y: 0, z: 0 });
+  }
+  ref = norm(ref);
+  const bit = norm(cross(pole, ref));
+  const equator: ScreenPoint[] = [];
+  for (let i = 0; i <= 96; i++) {
+    const a = (i / 96) * Math.PI * 2;
+    const p = add(scale(ref, Math.cos(a)), scale(bit, Math.sin(a)));
+    const sky = projectSky(p, axes);
+    equator.push({ x: -sky.east, y: -sky.north, front: sky.front });
+  }
+  const sun = projectSky(norm(toSun), axes);
+  return {
+    pole: poleScreen(poleAngle(north, toEarth)),
+    equator,
+    subSolar: { x: -sun.east, y: -sun.north, front: sun.front },
+  };
+}
+
+/** Axis-aligned half extents of Saturn's ring ellipse, in the same units as `rx`. */
+export function saturnRingExtents(rx: number, tiltDeg: number, paRad: number): { hx: number; hy: number; ry: number } {
+  const opening = Math.abs(Math.sin((tiltDeg * Math.PI) / 180));
+  const ry = Math.max(1.25, rx * opening);
+  const rot = -paRad;
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  return {
+    ry,
+    hx: Math.hypot(rx * c, ry * s),
+    hy: Math.hypot(rx * s, ry * c),
+  };
+}
+
+export interface RingBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Slide the 240px dial so Saturn's rings, at true radial scale when the
+ * viewport allows, stay inside `bounds` and the globe stays the full disk.
+ */
+export function saturnCenter(
+  dial: { x: number; y: number; w: number; h: number },
+  bounds: RingBounds,
+  tiltDeg: number,
+  paRad: number,
+): { box: { x: number; y: number; w: number; h: number }; rx: number } {
+  const half = dial.w / 2;
+  const metrics = compassMetrics(half);
+  const trueRx = metrics.globe * SATURN_RING_RATIO;
+  const place = (rx: number) => {
+    const ext = saturnRingExtents(rx, tiltDeg, paRad);
+    const minCx = bounds.left + ext.hx + 1;
+    const maxCx = bounds.right - ext.hx - 1;
+    const minCy = bounds.top + ext.hy + 1;
+    const maxCy = bounds.bottom - ext.hy - 1;
+    if (minCx > maxCx + 0.5 || minCy > maxCy + 0.5) return null;
+    const cx = Math.min(maxCx, Math.max(minCx, dial.x + half));
+    const cy = Math.min(maxCy, Math.max(minCy, dial.y + half));
+    return { cx, cy, rx };
+  };
+  let chosen = place(trueRx);
+  if (!chosen) {
+    let lo = Math.min(trueRx, metrics.bezelOuter + 8);
+    let hi = trueRx;
+    chosen = place(lo);
+    for (let i = 0; i < 18 && chosen; i++) {
+      const mid = (lo + hi) / 2;
+      const got = place(mid);
+      if (got) {
+        chosen = got;
+        lo = mid;
+      } else hi = mid;
     }
   }
+  if (!chosen) return { box: { ...dial }, rx: metrics.bezelOuter + 4 };
+  return {
+    box: { x: chosen.cx - half, y: chosen.cy - half, w: dial.w, h: dial.h },
+    rx: chosen.rx,
+  };
+}
+
+function drawBezel(ctx: CanvasRenderingContext2D, m: CompassMetrics): void {
+  ctx.beginPath();
+  ctx.arc(0, 0, m.bezelInner, 0, Math.PI * 2);
+  ctx.arc(0, 0, m.globe + 0.75, 0, Math.PI * 2, true);
+  ctx.fillStyle = "#070b12";
+  ctx.fill("evenodd");
+
+  const band = ctx.createLinearGradient(-m.bezelOuter, -m.bezelOuter, m.bezelOuter, m.bezelOuter);
+  band.addColorStop(0, "#657a90");
+  band.addColorStop(0.45, "#586d84");
+  band.addColorStop(1, "#4d6075");
+  ctx.beginPath();
+  ctx.arc(0, 0, m.bezelOuter, 0, Math.PI * 2);
+  ctx.arc(0, 0, m.bezelInner, 0, Math.PI * 2, true);
+  ctx.fillStyle = band;
+  ctx.fill("evenodd");
+
+  ctx.beginPath();
+  ctx.arc(0, 0, m.bezelOuter, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(214, 224, 234, 0.35)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  for (let deg = 0; deg < 360; deg += 10) {
+    const a = (deg * Math.PI) / 180;
+    const major = deg % 30 === 0;
+    const inner = major ? m.bezelInner - 1 : m.bezelInner + 3;
+    const outer = major ? m.bezelOuter + 5.5 : m.bezelOuter + 1.5;
+    ctx.beginPath();
+    ctx.moveTo(Math.sin(a) * inner, -Math.cos(a) * inner);
+    ctx.lineTo(Math.sin(a) * outer, -Math.cos(a) * outer);
+    ctx.strokeStyle = major ? "#f7f9fb" : "rgba(176, 190, 204, 0.55)";
+    ctx.lineWidth = major ? 1.7 : 0.85;
+    ctx.lineCap = "butt";
+    ctx.stroke();
+  }
+}
+
+function clipHalf(ctx: CanvasRenderingContext2D, dirX: number, dirY: number): void {
+  const len = Math.hypot(dirX, dirY) || 1;
+  const dx = dirX / len;
+  const dy = dirY / len;
+  const px = -dy;
+  const py = dx;
+  const R = 8000;
+  const slack = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(px * R - dx * slack, py * R - dy * slack);
+  ctx.lineTo(-px * R - dx * slack, -py * R - dy * slack);
+  ctx.lineTo(-px * R + dx * R, -py * R + dy * R);
+  ctx.lineTo(px * R + dx * R, py * R + dy * R);
+  ctx.closePath();
+  ctx.clip();
+}
+
+function fillSaturnBand(
+  ctx: CanvasRenderingContext2D,
+  globe: number,
+  tiltDeg: number,
+  pa: number,
+  maxRadius: number,
+  half: "back" | "front",
+): void {
+  const outer = Math.max(globe + 8, Math.min(maxRadius, globe * SATURN_RING_RATIO));
+  let inner = Math.max(globe * 1.2, Math.min(outer - 3, globe * 1.28));
+  if (inner > outer - 2) inner = Math.max(globe + 1.5, outer - 2);
+  const opening = Math.abs(Math.sin((tiltDeg * Math.PI) / 180));
+  const ry = (radius: number) => Math.max(0.7, radius * opening);
+  const north = poleScreen(pa);
+  const front = tiltDeg >= 0 ? { x: -north.x, y: -north.y } : north;
+  const dir = half === "front" ? front : { x: -front.x, y: -front.y };
+  ctx.save();
+  clipHalf(ctx, dir.x, dir.y);
+  ctx.rotate(-pa);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, outer, ry(outer), 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, inner, ry(inner), 0, 0, Math.PI * 2, true);
+  ctx.fillStyle = half === "front" ? "rgba(244, 228, 198, 0.96)" : "rgba(196, 174, 138, 0.72)";
+  ctx.fill("evenodd");
+  const cassini = (inner + outer) * 0.5;
+  if (ry(outer) > 2.2 && outer - inner > 6) {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, cassini, ry(cassini), 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(18, 14, 10, 0.72)";
+    ctx.lineWidth = Math.max(0.8, (outer - inner) * 0.08);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
-function compassFit(limit: number, saturn: boolean): { r: number; tick: number } {
-  const labelPad = 28;
-  if (saturn) {
-    // Keep the ring stroke inside the degree circle, with room for the labels.
-    const r = Math.max(12, (limit - labelPad) / 2.45);
-    const ringReach = r * 2.12 + Math.max(3, r * 0.2) / 2;
-    return { r, tick: ringReach + 6 };
+function drawDiskGuides(
+  ctx: CanvasRenderingContext2D,
+  globe: number,
+  pole: { x: number; y: number },
+  equator: ScreenPoint[],
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, globe - 0.6, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(126, 200, 242, 0.42)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-globe, 0);
+  ctx.lineTo(globe, 0);
+  ctx.moveTo(0, -globe);
+  ctx.lineTo(0, globe);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(139, 211, 248, 0.92)";
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  ctx.moveTo(-pole.x * globe, -pole.y * globe);
+  ctx.lineTo(pole.x * globe, pole.y * globe);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(126, 200, 242, 0.9)";
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  let drawing = false;
+  for (const p of equator) {
+    if (p.front <= 0.015) {
+      drawing = false;
+      continue;
+    }
+    const x = p.x * globe;
+    const y = p.y * globe;
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else ctx.lineTo(x, y);
   }
-  const r = Math.max(18, limit - labelPad);
-  return { r, tick: r + 3 };
+  ctx.stroke();
+  ctx.restore();
 }
 
-function paintCompass(ctx: CanvasRenderingContext2D, snap: PlanetSnapshot, cx: number, cy: number, limit: number): void {
-  const saturn = snap.id === "saturn";
-  const { r, tick } = compassFit(limit, saturn);
+function drawSubSolar(ctx: CanvasRenderingContext2D, globe: number, sun: ScreenPoint): void {
+  let x = sun.x * globe;
+  let y = sun.y * globe;
+  let alpha = 1;
+  if (sun.front <= 0.04) {
+    const h = Math.hypot(sun.x, sun.y) || 1;
+    x = (sun.x / h) * (globe - 3.2);
+    y = (sun.y / h) * (globe - 3.2);
+    alpha = 0.38;
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = "#f6e57b";
+  ctx.beginPath();
+  ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function paintCompass(
+  ctx: CanvasRenderingContext2D,
+  snap: PlanetSnapshot,
+  cx: number,
+  cy: number,
+  half: number,
+  maxRadius: number,
+): void {
+  const m = compassMetrics(half);
   const pa = poleAngle(snap.north, snap.toEarth);
+  const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun);
   ctx.save();
   ctx.translate(cx, cy);
-  drawTickRing(ctx, tick);
-  if (saturn) strokeSaturnRings(ctx, r, snap.subLatDeg, "back");
-  paintGlobe(ctx, r, snap);
-  if (saturn) strokeSaturnRings(ctx, r, snap.subLatDeg, "front");
-  ctx.strokeStyle = "#fce4b4";
-  ctx.lineWidth = 1.3;
+  drawBezel(ctx, m);
+  if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "back");
+  paintGlobe(ctx, m.globe, snap);
+  if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "front");
+  drawDiskGuides(ctx, m.globe, overlay.pole, overlay.equator);
+  const north = poleScreen(pa);
+  ctx.strokeStyle = "#a678ff";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "butt";
   ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(-Math.sin(pa) * r, -Math.cos(pa) * r);
+  ctx.moveTo(north.x * (m.globe + 1), north.y * (m.globe + 1));
+  ctx.lineTo(north.x * (m.bezelOuter + 7), north.y * (m.bezelOuter + 7));
   ctx.stroke();
-  ctx.fillStyle = "#fce4b4";
-  ctx.font = "11px Segoe UI, Helvetica, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("N", -Math.sin(pa) * (r + 12), -Math.cos(pa) * (r + 12));
+  ctx.fillStyle = "#7ec8f2";
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  drawSubSolar(ctx, m.globe, overlay.subSolar);
   ctx.restore();
+}
+
+function blockerClearance(cx: number, cy: number, rect: DOMRect): number {
+  const dx = cx < rect.left ? rect.left - cx : cx > rect.right ? cx - rect.right : 0;
+  const dy = cy < rect.top ? rect.top - cy : cy > rect.bottom ? cy - rect.bottom : 0;
+  if (dx === 0 && dy === 0) return 0;
+  if (dx === 0) return dy;
+  if (dy === 0) return dx;
+  return Math.hypot(dx, dy);
+}
+
+/** How far the canvas may grow past the dial so Saturn's ring tips stay on screen. */
+function saturnBleed(host: HTMLElement, snap: PlanetSnapshot, half: number): number {
+  const rect = host.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const margin = 8;
+  const pa = poleAngle(snap.north, snap.toEarth);
+  const metrics = compassMetrics(half);
+  const want = metrics.globe * SATURN_RING_RATIO;
+  // Horizontal room is the screen, which does not scroll sideways.
+  // On a scrolling phone the dial can be centered, so vertical room is half
+  // the screen rather than wherever the dial happens to sit right now.
+  const scrolling = document.documentElement.scrollHeight > window.innerHeight + 24;
+  let roomX = Math.min(cx - margin, window.innerWidth - margin - cx);
+  let roomY = scrolling
+    ? window.innerHeight / 2 - margin
+    : Math.min(Math.max(0, cy - margin), Math.max(0, window.innerHeight - margin - cy));
+  for (const sel of ["#controls", "#moons-canvas", "#distance", "#event", "#orbit", "#readout", "#tabs"]) {
+    const el = document.querySelector(sel);
+    if (!(el instanceof HTMLElement) || el === host || host.contains(el)) continue;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) continue;
+    const gap = blockerClearance(cx, cy, box) - 4;
+    if (box.bottom <= cy) roomY = Math.min(roomY, gap);
+    else if (box.top >= cy) roomY = Math.min(roomY, gap);
+    if (box.right <= cx) roomX = Math.min(roomX, gap);
+    else if (box.left >= cx) roomX = Math.min(roomX, gap);
+  }
+  let lo = Math.min(want, metrics.bezelOuter + 10);
+  let hi = want;
+  let rx = lo;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    const ext = saturnRingExtents(mid, snap.subLatDeg, pa);
+    if (ext.hx <= roomX - 1 && ext.hy <= roomY - 1) {
+      rx = mid;
+      lo = mid;
+    } else hi = mid;
+  }
+  return Math.max(4, rx - half);
 }
 
 /** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
@@ -451,19 +749,38 @@ export function drawMoonBar(canvas: HTMLCanvasElement, snap: PlanetSnapshot): vo
  * `stacked` keeps the moon strip inside the canvas for the narrow layout.
  */
 export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: "compass" | "stacked" = "compass"): void {
-  const ctx = resize(canvas);
-  if (!ctx) return;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  if (mode === "compass") {
-    paintCompass(ctx, snap, w / 2, h / 2, Math.min(w, h) / 2 - 1);
+  const host = canvas.parentElement;
+  if (!host || host.clientWidth < 2 || host.clientHeight < 2) return;
+  if (mode !== "compass") {
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
+    canvas.style.left = "0";
+    canvas.style.top = "0";
+    canvas.style.transform = "none";
+    const ctx = resize(canvas);
+    if (!ctx) return;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const moons = snap.moons.length > 0;
+    const top = moons ? 64 : 4;
+    const half = Math.max(36, Math.min(w, (h - top) / 2) - 2);
+    const maxRadius = Math.min(w / 2 - 2, h - (top + half) - 2, top + half - (moons ? 58 : 2));
+    paintCompass(ctx, snap, w / 2, top + half, half, Math.max(half, maxRadius));
+    if (moons) paintMoonBar(ctx, w, 56, snap);
     return;
   }
-  const moons = snap.moons.length > 0;
-  const top = moons ? 64 : 4;
-  const limit = Math.max(36, Math.min(w, (h - top) / 2) - 2);
-  paintCompass(ctx, snap, w / 2, top + limit, limit);
-  if (moons) paintMoonBar(ctx, w, 56, snap);
+  const side = Math.min(host.clientWidth, host.clientHeight);
+  const half = side / 2;
+  const bleed = snap.id === "saturn" ? saturnBleed(host, snap, half) : 0;
+  const size = side + bleed * 2;
+  const next = `${size}px`;
+  if (canvas.style.width !== next || canvas.style.height !== next) {
+    canvas.style.width = next;
+    canvas.style.height = next;
+  }
+  const ctx = resize(canvas);
+  if (!ctx) return;
+  paintCompass(ctx, snap, size / 2, size / 2, half, size / 2 - 1.5);
 }
 
 /** End labels stay inside the track so the Earth marker and the right edge do not cover them. */
@@ -499,6 +816,17 @@ export function updateDistance(snap: PlanetSnapshot): void {
       })
       .join("");
   }
+  const saturn = snap.id === "saturn";
+  const css = saturn ? 36 : 18;
+  marker.style.width = `${css}px`;
+  marker.style.height = `${css}px`;
+  marker.style.bottom = `${9 - css / 2}px`;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const px = Math.max(18, Math.round(css * dpr));
+  if (marker.width !== px || marker.height !== px) {
+    marker.width = px;
+    marker.height = px;
+  }
   const ctx = marker.getContext("2d");
-  if (ctx) drawPlanetIcon(ctx, marker.width, snap);
+  if (ctx) drawPlanetIcon(ctx, px, snap);
 }
