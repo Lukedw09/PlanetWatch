@@ -10,7 +10,14 @@ import {
   type Vec3,
 } from "./ephemeris";
 import { poleAngle } from "./diagrams";
-import { moonGeometry, moonMap, moonRoughness, sceneVector, tidalLockQuaternion } from "./moons";
+import {
+  moonGeometry,
+  moonRoughness,
+  moonTextureFor,
+  moonTexturesForPlanet,
+  sceneVector,
+  tidalLockQuaternion,
+} from "./moons";
 import { terminatorSoftness } from "./shade";
 import { planetTexture } from "./textures";
 
@@ -140,7 +147,10 @@ export class PlanetStage {
   private readonly textures = new Map<PlanetId, THREE.CanvasTexture>();
   private readonly photos = new Map<PlanetId, THREE.Texture>();
   private readonly bumps = new Map<PlanetId, THREE.Texture>();
+  private readonly moonPhotos = new Map<string, THREE.Texture>();
+  private readonly moonBumps = new Map<string, THREE.Texture>();
   private readonly loading = new Set<string>();
+  private readonly moonMissed = new Set<string>();
   private readonly loader = new THREE.TextureLoader();
   private readonly moonRecords = new Map<string, THREE.Mesh>();
   private readonly shadowGeo = new THREE.CircleGeometry(1, 24);
@@ -367,7 +377,7 @@ export class PlanetStage {
       transparent: true,
       depthWrite: false,
       side: THREE.FrontSide,
-      uniforms: { color: { value: new THREE.Color("#f0b15a") } },
+      uniforms: { color: { value: new THREE.Color("#e8a24a") } },
       vertexShader: `
         varying vec3 vN;
         varying vec3 vW;
@@ -384,31 +394,82 @@ export class PlanetStage {
         uniform vec3 color;
         void main() {
           vec3 viewDir = normalize(cameraPosition - vW);
-          float fres = pow(1.0 - max(dot(normalize(vN), viewDir), 0.0), 2.2);
-          gl_FragColor = vec4(color, fres * 0.9);
+          float ndv = max(dot(normalize(vN), viewDir), 0.0);
+          float rim = pow(1.0 - ndv, 2.5);
+          float wide = pow(1.0 - ndv, 1.45);
+          gl_FragColor = vec4(color, rim * 0.7 + wide * 0.18);
         }
       `,
     });
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1.16, 32, 24), mat);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1.055, 64, 40), mat);
     mesh.renderOrder = 3;
     return mesh;
+  }
+
+  private prepMoon(tex: THREE.Texture, srgb: boolean): void {
+    this.prep(tex, srgb);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+
+  private applyMoonMaps(mesh: THREE.Mesh, name: string): void {
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    const photo = this.moonPhotos.get(name);
+    const spec = moonTextureFor(name);
+    if (photo) {
+      mat.map = photo;
+      mat.color.set(0xffffff);
+    }
+    const bump = this.moonBumps.get(name);
+    if (bump && spec && spec.bumpScale > 0) {
+      mat.bumpMap = bump;
+      mat.bumpScale = spec.bumpScale;
+    }
+    mat.needsUpdate = true;
+  }
+
+  private requestMoonFile(name: string, url: string, bump: boolean): void {
+    const key = `${bump ? "moonbump" : "moon"}:${name}`;
+    const store = bump ? this.moonBumps : this.moonPhotos;
+    if (store.has(name) || this.loading.has(key) || this.moonMissed.has(key)) return;
+    this.loading.add(key);
+    this.loader.load(
+      url,
+      (tex) => {
+        this.prepMoon(tex, !bump);
+        store.set(name, tex);
+        this.loading.delete(key);
+        const mesh = this.moonRecords.get(name);
+        if (mesh) this.applyMoonMaps(mesh, name);
+      },
+      undefined,
+      () => {
+        this.loading.delete(key);
+        this.moonMissed.add(key);
+      },
+    );
+  }
+
+  /** Color and bump files for the planet on screen. Other moons stay unloaded. */
+  private requestMoonMaps(planet: PlanetId): void {
+    for (const spec of moonTexturesForPlanet(planet)) {
+      this.requestMoonFile(spec.name, spec.url, false);
+      if (spec.bumpUrl) this.requestMoonFile(spec.name, spec.bumpUrl, true);
+    }
   }
 
   private meshForMoon(name: string): THREE.Mesh {
     const existing = this.moonRecords.get(name);
     if (existing) return existing;
-    const map = new THREE.CanvasTexture(moonMap(name));
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    map.needsUpdate = true;
+    const spec = moonTextureFor(name);
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map,
+      color: spec?.fallback ?? "#d9d4cc",
       roughness: moonRoughness(name),
       metalness: 0,
     });
     const mesh = new THREE.Mesh(moonGeometry(name), mat);
     if (name === "Titan") mesh.add(this.titanHaze());
+    this.applyMoonMaps(mesh, name);
     this.moonRoot.add(mesh);
     this.moonRecords.set(name, mesh);
     return mesh;
@@ -472,6 +533,7 @@ export class PlanetStage {
     this.group.matrixAutoUpdate = false;
     this.group.updateMatrixWorld(true);
     this.requestMaps(snap.id);
+    this.requestMoonMaps(snap.id);
     this.bodyMat.map = this.photos.get(snap.id) ?? this.texture(snap.id);
     this.bodyMat.bumpMap = this.bumps.get(snap.id) ?? null;
     this.bodyMat.bumpScale = snap.id === "mars" ? 0.07 : snap.id === "mercury" ? 0.14 : 0;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Vector3 } from "three";
-import { DEIMOS_SPEC, PHOBOS_SPEC, buildPotato, semiAxes, shapeRelief } from "../src/moons";
+import { DEIMOS_SPEC, PHOBOS_SPEC, buildPotato, moonGeometry, semiAxes, shapeRelief } from "../src/moons";
 
 describe("Phobos and Deimos shapes", () => {
   it("builds Phobos as a 27×22×18 potato, not a sphere", () => {
@@ -43,6 +43,15 @@ describe("Phobos and Deimos shapes", () => {
       if (x < -0.4) far = Math.max(far, r);
     }
     expect(near).toBeLessThan(far * 0.82);
+    geo.dispose();
+  });
+
+  it("uses a 64×40 sphere for the round moons", () => {
+    const geo = moonGeometry("Io");
+    expect(geo.type).toBe("SphereGeometry");
+    const params = (geo as { parameters?: { widthSegments?: number; heightSegments?: number } }).parameters;
+    expect(params?.widthSegments).toBe(64);
+    expect(params?.heightSegments).toBe(40);
     geo.dispose();
   });
 });
