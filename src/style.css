@@ -132,7 +132,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 15px;
   padding: 0 2px;
   pointer-events: none;
 }
