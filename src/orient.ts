@@ -23,14 +23,16 @@ export const DEFAULT_VIEW: ViewPreset = "sky";
 
 export const VIEW_PRESETS: readonly {
   id: ViewPreset;
-  pill: string;
   label: string;
 }[] = [
-  { id: "sky", pill: "Sky", label: "Sky (Zenith up)" },
-  { id: "north", pill: "North", label: "Celestial North Up" },
-  { id: "sct", pill: "180°", label: "SCT camera (180°)" },
-  { id: "mirror", pill: "Mirror", label: "SCT + diagonal (mirror)" },
+  { id: "sky", label: "Sky (Zenith up)" },
+  { id: "north", label: "Celestial North Up" },
+  { id: "sct", label: "SCT camera (180°)" },
+  { id: "mirror", label: "SCT + diagonal (mirror)" },
 ];
+
+/** Closed View pill label. The active preset stays in the open menu and aria-label. */
+export const VIEW_PILL = "View";
 
 const CELESTIAL_NORTH: Vec3 = { x: 0, y: 0, z: 1 };
 
@@ -38,8 +40,13 @@ export function isViewPreset(value: unknown): value is ViewPreset {
   return value === "sky" || value === "north" || value === "sct" || value === "mirror";
 }
 
-export function viewPill(preset: ViewPreset): string {
-  return VIEW_PRESETS.find((row) => row.id === preset)?.pill ?? "Sky";
+export function viewPill(): string {
+  return VIEW_PILL;
+}
+
+export function viewOrientationLabel(preset: ViewPreset): string {
+  const label = VIEW_PRESETS.find((row) => row.id === preset)?.label ?? VIEW_PRESETS[0]!.label;
+  return `View orientation: ${label}`;
 }
 
 export function readStoredView(storage: Pick<Storage, "getItem"> | null): ViewPreset {

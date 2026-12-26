@@ -24,9 +24,9 @@ import { drawPlanetIcon, setLiveFavicon } from "./icons";
 import { leftColumnLayout, type Box } from "./layout";
 import { mountLocationPicker } from "./location-picker";
 import {
-  VIEW_PRESETS,
   isViewPreset,
   readStoredView,
+  viewOrientationLabel,
   viewPill,
   writeStoredView,
   type ViewPreset,
@@ -142,16 +142,13 @@ function syncChrome(): void {
   syncViewChrome();
 }
 
-function viewMeta(preset: ViewPreset) {
-  return VIEW_PRESETS.find((row) => row.id === preset) ?? VIEW_PRESETS[0]!;
-}
-
 function syncViewChrome(): void {
-  const meta = viewMeta(state.view);
   const btn = document.querySelector<HTMLButtonElement>("#view-btn");
   if (btn) {
-    btn.textContent = viewPill(state.view);
-    btn.setAttribute("aria-label", `View: ${meta.label}`);
+    btn.textContent = viewPill();
+    const orientation = viewOrientationLabel(state.view);
+    btn.setAttribute("aria-label", orientation);
+    btn.title = orientation;
   }
   document.querySelectorAll<HTMLButtonElement>("#view-menu [data-view]").forEach((item) => {
     item.setAttribute("aria-checked", String(item.dataset.view === state.view));
