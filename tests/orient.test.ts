@@ -9,6 +9,7 @@ import {
 import {
   DEFAULT_VIEW,
   SATURN_RING_OUTER,
+  VIEW_PRESETS,
   VIEW_STORAGE_KEY,
   cameraUp,
   moonLabelPads,
@@ -56,6 +57,7 @@ describe("default view and Los Angeles observer", () => {
     expect(readStoredView(null)).toBe("sky");
     expect(viewPill("sky")).toBe("Sky");
     expect(viewPill("north")).toBe("North");
+    expect(VIEW_PRESETS.find((row) => row.id === "north")?.label).toBe("Celestial North Up");
     expect(viewPill("sct")).toBe("180°");
     expect(viewPill("mirror")).toBe("Mirror");
   });

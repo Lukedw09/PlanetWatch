@@ -78,6 +78,16 @@ export function parseDegrees(text: string, limit: number): number | null {
   return value;
 }
 
+/** Finite numbers, including numeric strings left by older saves. */
+export function coordNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 /** A place the observer can actually stand on. Invalid coordinates are rejected. */
 export function selectLocation(choice: Location): Location | null {
   if (!Number.isFinite(choice.lat) || !Number.isFinite(choice.lon)) return null;
@@ -214,12 +224,14 @@ export function readStoredLocation(storage: Pick<Storage, "getItem"> | null): Lo
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return { ...DEFAULT_LOCATION };
     const row = parsed as Record<string, unknown>;
-    if (typeof row.lat !== "number" || typeof row.lon !== "number") return { ...DEFAULT_LOCATION };
+    const lat = coordNumber(row.lat);
+    const lon = coordNumber(row.lon);
+    if (lat == null || lon == null) return { ...DEFAULT_LOCATION };
     const drafted: Location = {
       name: typeof row.name === "string" && row.name.trim() ? row.name : "Your location",
-      lat: row.lat,
-      lon: row.lon,
-      elevation: typeof row.elevation === "number" ? row.elevation : 0,
+      lat,
+      lon,
+      elevation: coordNumber(row.elevation) ?? 0,
     };
     if (typeof row.timezone === "string") drafted.timezone = row.timezone;
     return selectLocation(drafted) ?? { ...DEFAULT_LOCATION };

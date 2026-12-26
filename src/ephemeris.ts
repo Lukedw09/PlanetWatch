@@ -636,13 +636,17 @@ export function nightTimes(id: PlanetId, date: Date, observer: Observer): { rise
 }
 
 function bestViewingTime(body: Body, date: Date, observer: Observer): Date | null {
-  const dusk = SearchAltitude(Body.Sun, observer, -1, new Date(date.getTime() - 18 * 3600000), 2, -8);
-  const start = dusk?.date ?? date;
-  if (start.getTime() < date.getTime() - 14 * 3600000) {
-    const next = SearchAltitude(Body.Sun, observer, -1, date, 2, -8);
-    if (next) return scanBest(body, next.date, observer);
+  try {
+    const dusk = searchSafe(() => SearchAltitude(Body.Sun, observer, -1, new Date(date.getTime() - 18 * 3600000), 2, -8)?.date ?? null);
+    const start = dusk ?? date;
+    if (start.getTime() < date.getTime() - 14 * 3600000) {
+      const next = searchSafe(() => SearchAltitude(Body.Sun, observer, -1, date, 2, -8)?.date ?? null);
+      if (next) return scanBest(body, next, observer);
+    }
+    return scanBest(body, start.getTime() < date.getTime() ? date : start, observer);
+  } catch {
+    return null;
   }
-  return scanBest(body, start.getTime() < date.getTime() ? date : start, observer);
 }
 
 function scanBest(body: Body, start: Date, observer: Observer): Date | null {
@@ -802,11 +806,19 @@ export function jupiterFeatureEast(date: Date, deltaLon: number, latDeg = -22): 
 }
 
 export function bestPlanetTonight(date: Date, observer: Observer): PlanetId {
-  const dusk = SearchAltitude(Body.Sun, observer, -1, new Date(date.getTime() - 6 * 3600000), 1.5, -8);
-  let start = dusk?.date ?? date;
+  try {
+    return pickBestPlanetTonight(date, observer);
+  } catch {
+    return "jupiter";
+  }
+}
+
+function pickBestPlanetTonight(date: Date, observer: Observer): PlanetId {
+  const dusk = searchSafe(() => SearchAltitude(Body.Sun, observer, -1, new Date(date.getTime() - 6 * 3600000), 1.5, -8)?.date ?? null);
+  let start = dusk ?? date;
   if (start.getTime() < date.getTime() - 2 * 3600000) {
-    const next = SearchAltitude(Body.Sun, observer, -1, date, 1.5, -8);
-    if (next) start = next.date;
+    const next = searchSafe(() => SearchAltitude(Body.Sun, observer, -1, date, 1.5, -8)?.date ?? null);
+    if (next) start = next;
   }
   const samples: Date[] = [];
   for (let i = 0; i <= 20; i++) samples.push(new Date(start.getTime() + i * 30 * 60 * 1000));
@@ -851,9 +863,17 @@ export function formatMag(m: number): string {
 }
 
 export function formatWhen(date: Date | null, timeZone: string): { local: string; ut: string } | null {
-  if (!date) return null;
+  if (!date || Number.isNaN(date.getTime())) return null;
+  const zone = (() => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone }).format(0);
+      return timeZone;
+    } catch {
+      return "UTC";
+    }
+  })();
   const local = new Intl.DateTimeFormat("en-US", {
-    timeZone,
+    timeZone: zone,
     weekday: "short",
     hour: "numeric",
     minute: "2-digit",
@@ -870,8 +890,11 @@ export function formatWhen(date: Date | null, timeZone: string): { local: string
 
 export function timezoneFor(lon: number, fromWeather?: string | null): string {
   if (fromWeather) return fromWeather;
+  if (!Number.isFinite(lon)) return "UTC";
   const etc = -Math.round(lon / 15);
-  return `Etc/GMT${etc >= 0 ? "+" : ""}${etc}`;
+  if (etc === 0) return "Etc/GMT";
+  const clamped = Math.max(-12, Math.min(12, etc));
+  return `Etc/GMT${clamped >= 0 ? "+" : ""}${clamped}`;
 }
 
 /** Texture longitude that should face Earth so the Great Red Spot is on the central meridian. */
