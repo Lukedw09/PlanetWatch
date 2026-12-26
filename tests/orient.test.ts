@@ -23,6 +23,7 @@ import {
   signedHourAngleHours,
   skyPositionAngle,
   viewMirror,
+  viewOrientationLabel,
   viewPill,
   writeStoredView,
   zenithDirection,
@@ -55,11 +56,15 @@ describe("default view and Los Angeles observer", () => {
     expect(DEFAULT_VIEW).toBe("sky");
     expect(DEFAULT_LOCATION.name).toBe("Los Angeles");
     expect(readStoredView(null)).toBe("sky");
-    expect(viewPill("sky")).toBe("Sky");
-    expect(viewPill("north")).toBe("North");
+    expect(viewPill()).toBe("View");
+    expect(VIEW_PRESETS.find((row) => row.id === "sky")?.label).toBe("Sky (Zenith up)");
     expect(VIEW_PRESETS.find((row) => row.id === "north")?.label).toBe("Celestial North Up");
-    expect(viewPill("sct")).toBe("180°");
-    expect(viewPill("mirror")).toBe("Mirror");
+    expect(VIEW_PRESETS.find((row) => row.id === "sct")?.label).toBe("SCT camera (180°)");
+    expect(VIEW_PRESETS.find((row) => row.id === "mirror")?.label).toBe("SCT + diagonal (mirror)");
+    expect(viewOrientationLabel("sky")).toBe("View orientation: Sky (Zenith up)");
+    expect(viewOrientationLabel("north")).toBe("View orientation: Celestial North Up");
+    expect(viewOrientationLabel("sct")).toBe("View orientation: SCT camera (180°)");
+    expect(viewOrientationLabel("mirror")).toBe("View orientation: SCT + diagonal (mirror)");
   });
 
   it("round-trips the four presets through localStorage and ignores junk", () => {
