@@ -22,6 +22,14 @@ import { popupCopy } from "./explain";
 import { drawPlanetIcon, setLiveFavicon } from "./icons";
 import { leftColumnLayout, type Box } from "./layout";
 import { mountLocationPicker } from "./location-picker";
+import {
+  VIEW_PRESETS,
+  isViewPreset,
+  readStoredView,
+  viewPill,
+  writeStoredView,
+  type ViewPreset,
+} from "./orient";
 import { observerZone, readStoredLocation, selectLocation, writeStoredLocation } from "./place";
 import { clampPlayOffset, formatOffset, scrubHoursFor } from "./playback";
 import { PlanetStage } from "./scene";
@@ -36,6 +44,7 @@ function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 }
 
 const initialLocation = readStoredLocation(deviceStorage());
+const initialView = readStoredView(deviceStorage());
 const state = {
   planet: "jupiter" as PlanetId,
   offsetMs: 0,
@@ -44,6 +53,7 @@ const state = {
   rate: 86400,
   see: "eye" as SeeLevel,
   location: initialLocation,
+  view: initialView,
   picked: false,
   weather: null as Weather | null,
   zone: observerZone(initialLocation, null),
@@ -90,6 +100,39 @@ function syncChrome(): void {
   $<HTMLButtonElement>("#play").setAttribute("aria-pressed", String(state.playing));
   $<HTMLButtonElement>("#reverse").setAttribute("aria-pressed", String(state.reverse));
   $("#loc-label").textContent = state.location.name;
+  syncViewChrome();
+}
+
+function viewMeta(preset: ViewPreset) {
+  return VIEW_PRESETS.find((row) => row.id === preset) ?? VIEW_PRESETS[0]!;
+}
+
+function syncViewChrome(): void {
+  const meta = viewMeta(state.view);
+  const btn = $<HTMLButtonElement>("#view-btn");
+  btn.textContent = viewPill(state.view);
+  btn.setAttribute("aria-label", `View: ${meta.label}`);
+  document.querySelectorAll<HTMLButtonElement>("#view-menu [data-view]").forEach((item) => {
+    item.setAttribute("aria-checked", String(item.dataset.view === state.view));
+  });
+}
+
+function openViewMenu(): void {
+  $<HTMLElement>("#view-menu").hidden = false;
+  $<HTMLButtonElement>("#view-btn").setAttribute("aria-expanded", "true");
+}
+
+function closeViewMenu(): void {
+  $<HTMLElement>("#view-menu").hidden = true;
+  $<HTMLButtonElement>("#view-btn").setAttribute("aria-expanded", "false");
+}
+
+function setView(preset: ViewPreset): void {
+  state.view = preset;
+  const box = deviceStorage();
+  if (box) writeStoredView(box, preset);
+  syncViewChrome();
+  closeViewMenu();
 }
 
 function buildMenu(): void {
@@ -285,7 +328,7 @@ function paintSlow(snap: PlanetSnapshot): void {
 function paintLabels(): void {
   const host = $("#labels");
   host.innerHTML = stage.labels
-    .map((label) => `<span class="label moon" style="left:${label.x}px;top:${label.y}px">${label.name}</span>`)
+    .map((label) => `<span class="label moon" style="left:${label.x}px;top:${label.y}px">${esc(label.name)}</span>`)
     .join("");
 }
 
@@ -524,7 +567,7 @@ function frame(now: number): void {
     pose.maxElongationKind = detail.maxElongationKind;
   }
   const rect = canvas.getBoundingClientRect();
-  stage.render(pose, rect.width, rect.height, layoutMode());
+  stage.render(pose, rect.width, rect.height, layoutMode(), state.view, observer());
   paintLabels();
   paintLive(pose);
   paintFast(pose);
@@ -602,6 +645,11 @@ function wire(): void {
       dialog.close();
       return;
     }
+    if (!$<HTMLElement>("#view-menu").hidden) {
+      closeViewMenu();
+      $<HTMLButtonElement>("#view-btn").focus();
+      return;
+    }
     if (!$<HTMLElement>("#drawer").hidden) closeMenu();
   });
   mountLocationPicker({
@@ -611,9 +659,20 @@ function wire(): void {
     current: () => state.location,
     onPlace: (place) => useLocation(place),
   });
+  $("#view-btn").addEventListener("click", (event) => {
+    event.stopPropagation();
+    if ($<HTMLElement>("#view-menu").hidden) openViewMenu();
+    else closeViewMenu();
+  });
+  $("#view-menu").addEventListener("click", (event) => {
+    const item = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-view]");
+    if (!item?.dataset.view || !isViewPreset(item.dataset.view)) return;
+    setView(item.dataset.view);
+  });
   document.addEventListener("mousedown", (event) => {
-    if (!dialog.open) return;
     const target = event.target as HTMLElement;
+    if (!$<HTMLElement>("#view-menu").hidden && !target.closest(".view-wrap")) closeViewMenu();
+    if (!dialog.open) return;
     if ($("#explain-card").contains(target)) return;
     if (target.closest("#readout button[data-id]")) return;
     dialog.close();
