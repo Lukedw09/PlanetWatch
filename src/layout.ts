@@ -80,7 +80,7 @@ export function diagramSizes(room: number, colW: number): { orbitH: number; dial
  */
 export function leftColumnLayout(vw: number, vh: number, content: HudContent): HudLayout {
   const controlsW = controlsWidth(vw);
-  const controlsH = 118;
+  const controlsH = 128;
   const controls: Box = {
     x: (vw - controlsW) / 2,
     y: vh - 12 - controlsH,

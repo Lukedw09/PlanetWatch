@@ -1,3 +1,4 @@
+import type { Observer } from "astronomy-engine";
 import * as THREE from "three";
 import {
   AU_KM,
@@ -9,7 +10,17 @@ import {
   type PlanetSnapshot,
   type Vec3,
 } from "./ephemeris";
-import { poleAngle } from "./diagrams";
+import {
+  SATURN_RING_OUTER,
+  cameraUp,
+  moonLabelPads,
+  moonLabelX,
+  saturnFitBodyPx,
+  screenPoleAngle,
+  viewMirror,
+  zenithDirection,
+  type ViewPreset,
+} from "./orient";
 import {
   moonGeometry,
   moonRoughness,
@@ -50,7 +61,7 @@ function makeGlow(): THREE.Texture {
 }
 
 const RING_INNER = 1.15;
-const RING_OUTER = 2.34;
+const RING_OUTER = SATURN_RING_OUTER;
 
 const RIM: Record<PlanetId, string> = {
   mercury: "#d5d0c8",
@@ -485,7 +496,14 @@ export class PlanetStage {
     }
   }
 
-  render(snap: PlanetSnapshot, cssW: number, cssH: number, mode: "desktop" | "mobile"): void {
+  render(
+    snap: PlanetSnapshot,
+    cssW: number,
+    cssH: number,
+    mode: "desktop" | "mobile",
+    viewPreset: ViewPreset = "sky",
+    observer?: Observer,
+  ): void {
     if (cssW < 2 || cssH < 2) return;
     const pr = Math.min(2, window.devicePixelRatio || 1);
     this.renderer.setPixelRatio(pr);
@@ -495,29 +513,17 @@ export class PlanetStage {
     const angScale = Math.min(1.32, Math.max(0.74, Math.sqrt(snap.angularDiameterArcsec / p.refArcsec)));
     const framePx = mode === "mobile" ? cssH : Math.min(cssW, cssH);
     let bodyPx = framePx * (mode === "mobile" ? 0.38 : 0.22) * angScale;
+    const zenith = observer ? zenithDirection(snap.date, observer) : { x: 0, y: 0, z: 1 };
+    const up = cameraUp(viewPreset, snap.toEarth, zenith, snap.north);
     if (snap.id === "saturn") {
-      const pa = poleAngle(snap.north, snap.toEarth);
-      const opening = Math.abs(Math.sin((snap.subLatDeg * Math.PI) / 180));
-      const outer = RING_OUTER + 0.12;
-      const vertNeed = Math.max(1.15, outer * Math.abs(Math.sin(pa)) * (0.25 + opening));
-      const horizNeed = Math.max(1.15, outer * Math.abs(Math.cos(pa)));
-      const halfH = (cssH / 2) / bodyPx;
-      const fitW = mode === "mobile" ? cssH : cssW;
-      const halfW = (fitW / 2) / bodyPx;
-      const fit = Math.min(halfH / vertNeed, halfW / horizNeed);
-      if (fit < 1) bodyPx *= fit * 0.96;
+      const pa = screenPoleAngle(snap.north, snap.toEarth, up);
+      bodyPx = saturnFitBodyPx(bodyPx, cssW, cssH, mode, pa, snap.subLatDeg);
     }
     const fov = (35 * Math.PI) / 180;
     const dist = cssH / 2 / (bodyPx * Math.tan(fov / 2));
     const view = v3(snap.toEarth).normalize();
     this.camera.position.copy(view).multiplyScalar(Math.max(dist, 3.2));
-    const celestial = v3({ x: 0, y: 0, z: 1 });
-    celestial.addScaledVector(view, -celestial.dot(view));
-    if (celestial.lengthSq() < 1e-6) {
-      celestial.copy(v3(snap.north));
-      celestial.addScaledVector(view, -celestial.dot(view));
-    }
-    this.camera.up.copy(celestial.normalize());
+    this.camera.up.copy(v3(up));
     this.camera.near = Math.max(0.02, this.camera.position.length() - 10);
     this.camera.far = this.camera.position.length() + 120;
     this.camera.lookAt(0, 0, 0);
@@ -585,10 +591,10 @@ export class PlanetStage {
       if (rho > 1.35) {
         const projected = world.clone().project(this.camera);
         if (projected.z < 1) {
-          const lx = (projected.x * 0.5 + 0.5) * cssW;
+          const mirror = viewMirror(viewPreset);
+          const lx = moonLabelX((projected.x * 0.5 + 0.5) * cssW, cssW, mirror);
           const ly = (-projected.y * 0.5 + 0.5) * cssH;
-          const rightPad = mode === "mobile" ? 8 : 310;
-          const leftPad = mode === "mobile" ? 8 : 390;
+          const { leftPad, rightPad } = moonLabelPads(mode, mirror);
           const bottomPad = mode === "mobile" ? 8 : 160;
           if (lx > leftPad && ly > 64 && lx < cssW - rightPad && ly < cssH - bottomPad) {
             this.labels.push({ name: moon.name, x: lx, y: ly });
@@ -602,6 +608,7 @@ export class PlanetStage {
     for (let i = snap.moons.length; i < this.shadowRoot.children.length; i++) {
       this.shadowRoot.children[i]!.visible = false;
     }
+    this.renderer.domElement.classList.toggle("mirror-x", viewMirror(viewPreset));
     this.renderer.render(this.scene, this.camera);
   }
 }

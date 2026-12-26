@@ -137,6 +137,24 @@
         <div class="time-meta">
           <span id="live-flag" class="on">Live</span>
           <span id="offset-label">now</span>
+          <div class="view-wrap">
+            <button
+              id="view-btn"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="view-menu"
+              aria-label="View: Sky (Zenith up)"
+            >
+              Sky
+            </button>
+            <div id="view-menu" class="view-menu" role="menu" hidden>
+              <button type="button" role="menuitemradio" data-view="sky" aria-checked="true">Sky (Zenith up)</button>
+              <button type="button" role="menuitemradio" data-view="north" aria-checked="false">North up</button>
+              <button type="button" role="menuitemradio" data-view="sct" aria-checked="false">SCT camera (180°)</button>
+              <button type="button" role="menuitemradio" data-view="mirror" aria-checked="false">SCT + diagonal (mirror)</button>
+            </div>
+          </div>
         </div>
       </footer>
     </div>
