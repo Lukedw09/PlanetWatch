@@ -27,7 +27,7 @@ export const VIEW_PRESETS: readonly {
   label: string;
 }[] = [
   { id: "sky", pill: "Sky", label: "Sky (Zenith up)" },
-  { id: "north", pill: "North", label: "North up" },
+  { id: "north", pill: "North", label: "Celestial North Up" },
   { id: "sct", pill: "180°", label: "SCT camera (180°)" },
   { id: "mirror", pill: "Mirror", label: "SCT + diagonal (mirror)" },
 ];

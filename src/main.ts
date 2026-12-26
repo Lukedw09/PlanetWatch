@@ -2,6 +2,7 @@ import { leaderLine, placeExplainCard } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
 import { drawDial, drawMoonBar, drawOrbit, poleAngle, saturnCenter, updateDistance } from "./diagrams";
 import {
+  DEFAULT_LOCATION,
   PLANETS,
   bestPlanetTonight,
   compass,
@@ -60,20 +61,58 @@ const state = {
 };
 
 const $ = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
-const canvas = $<HTMLCanvasElement>("#planet");
-const stage = new PlanetStage(canvas);
+const canvas = document.querySelector<HTMLCanvasElement>("#planet");
+let stage: PlanetStage | null = null;
+let stageFailed = false;
+let wired = false;
 let detail: PlanetSnapshot | null = null;
 let lastDetail = 0;
 let lastStamp = performance.now();
 let weatherAbort: AbortController | null = null;
 let weatherEpoch = 0;
+let frameFailures = 0;
+
+function setStatus(text: string | null): void {
+  const status = document.querySelector<HTMLElement>("#status");
+  if (!status) return;
+  if (text == null) {
+    status.hidden = true;
+    return;
+  }
+  status.hidden = false;
+  status.textContent = text;
+}
+
+/** Create the WebGL stage on demand so a missing context cannot kill module startup. */
+function getStage(): PlanetStage | null {
+  if (stage || stageFailed) return stage;
+  if (!canvas) {
+    stageFailed = true;
+    return null;
+  }
+  try {
+    stage = new PlanetStage(canvas);
+  } catch (err) {
+    console.error(err);
+    stageFailed = true;
+    stage = null;
+  }
+  return stage;
+}
 
 function simDate(): Date {
   return new Date(Date.now() + state.offsetMs);
 }
 
 function observer() {
-  return makeObserver(state.location);
+  try {
+    return makeObserver(state.location);
+  } catch (err) {
+    console.error(err);
+    state.location = { ...DEFAULT_LOCATION };
+    state.zone = observerZone(state.location, null);
+    return makeObserver(state.location);
+  }
 }
 
 function layoutMode(): "desktop" | "mobile" {
@@ -109,22 +148,28 @@ function viewMeta(preset: ViewPreset) {
 
 function syncViewChrome(): void {
   const meta = viewMeta(state.view);
-  const btn = $<HTMLButtonElement>("#view-btn");
-  btn.textContent = viewPill(state.view);
-  btn.setAttribute("aria-label", `View: ${meta.label}`);
+  const btn = document.querySelector<HTMLButtonElement>("#view-btn");
+  if (btn) {
+    btn.textContent = viewPill(state.view);
+    btn.setAttribute("aria-label", `View: ${meta.label}`);
+  }
   document.querySelectorAll<HTMLButtonElement>("#view-menu [data-view]").forEach((item) => {
     item.setAttribute("aria-checked", String(item.dataset.view === state.view));
   });
 }
 
 function openViewMenu(): void {
-  $<HTMLElement>("#view-menu").hidden = false;
-  $<HTMLButtonElement>("#view-btn").setAttribute("aria-expanded", "true");
+  const menu = document.querySelector<HTMLElement>("#view-menu");
+  const btn = document.querySelector<HTMLButtonElement>("#view-btn");
+  if (menu) menu.hidden = false;
+  btn?.setAttribute("aria-expanded", "true");
 }
 
 function closeViewMenu(): void {
-  $<HTMLElement>("#view-menu").hidden = true;
-  $<HTMLButtonElement>("#view-btn").setAttribute("aria-expanded", "false");
+  const menu = document.querySelector<HTMLElement>("#view-menu");
+  const btn = document.querySelector<HTMLButtonElement>("#view-btn");
+  if (menu) menu.hidden = true;
+  btn?.setAttribute("aria-expanded", "false");
 }
 
 function setView(preset: ViewPreset): void {
@@ -326,8 +371,10 @@ function paintSlow(snap: PlanetSnapshot): void {
 }
 
 function paintLabels(): void {
-  const host = $("#labels");
-  host.innerHTML = stage.labels
+  const host = document.querySelector("#labels");
+  if (!host) return;
+  const labels = getStage()?.labels ?? [];
+  host.innerHTML = labels
     .map((label) => `<span class="label moon" style="left:${label.x}px;top:${label.y}px">${esc(label.name)}</span>`)
     .join("");
 }
@@ -447,7 +494,7 @@ function paintLive(snap: PlanetSnapshot): void {
 let lastSlowDay = "";
 
 function simDayKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
 }
 
 function refreshDetail(force = false): void {
@@ -460,20 +507,24 @@ function refreshDetail(force = false): void {
   }
   lastDetail = now;
   lastSlowDay = day;
-  detail = planetSnapshot(state.planet, simDate(), observer(), {
-    night: true,
-    events: state.planet === "jupiter",
-  });
-  state.zone = observerZone(state.location, state.weather?.ok ? state.weather.timezone : null);
-  document.title = `${detail.name} · PlanetWatch`;
-  document.body.dataset.planet = detail.id;
-  setLiveFavicon(detail);
-  mountReadout(detail);
-  paintSlow(detail);
-  paintFast(detail);
-  paintMenu();
-  const status = $<HTMLElement>("#status");
-  status.hidden = true;
+  try {
+    detail = planetSnapshot(state.planet, simDate(), observer(), {
+      night: true,
+      events: state.planet === "jupiter",
+    });
+    state.zone = observerZone(state.location, state.weather?.ok ? state.weather.timezone : null);
+    document.title = `${detail.name} · PlanetWatch`;
+    document.body.dataset.planet = detail.id;
+    setLiveFavicon(detail);
+    mountReadout(detail);
+    paintSlow(detail);
+    paintFast(detail);
+    paintMenu();
+    setStatus(null);
+  } catch (err) {
+    console.error(err);
+    setStatus("Could not update the planet");
+  }
 }
 
 let explainId: string | null = null;
@@ -547,32 +598,42 @@ function showExplain(id: string, value: string, source: HTMLElement): void {
 }
 
 function frame(now: number): void {
-  const dt = Math.min(0.1, (now - lastStamp) / 1000);
-  lastStamp = now;
-  if (state.playing) {
-    state.offsetMs += dt * state.rate * 1000 * (state.reverse ? -1 : 1);
-    clampOffset();
-    syncChrome();
+  try {
+    const dt = Math.min(0.1, (now - lastStamp) / 1000);
+    lastStamp = now;
+    if (state.playing) {
+      state.offsetMs += dt * state.rate * 1000 * (state.reverse ? -1 : 1);
+      clampOffset();
+      syncChrome();
+    }
+    const pose = planetSnapshot(state.planet, simDate(), observer());
+    if (detail) {
+      pose.rise = detail.rise;
+      pose.transit = detail.transit;
+      pose.set = detail.set;
+      pose.best = detail.best;
+      pose.moonEvent = detail.moonEvent;
+      pose.daysToOpposition = detail.daysToOpposition;
+      pose.daysToMaxElongation = detail.daysToMaxElongation;
+      pose.maxElongationDeg = detail.maxElongationDeg;
+      pose.maxElongationKind = detail.maxElongationKind;
+    }
+    const live = getStage();
+    if (live && canvas) {
+      const rect = canvas.getBoundingClientRect();
+      live.render(pose, rect.width, rect.height, layoutMode(), state.view, observer());
+    }
+    paintLabels();
+    paintLive(pose);
+    paintFast(pose);
+    refreshDetail(false);
+    frameFailures = 0;
+  } catch (err) {
+    frameFailures += 1;
+    console.error(err);
+    if (frameFailures === 1) setStatus("Sky view hit a problem");
   }
-  const pose = planetSnapshot(state.planet, simDate(), observer());
-  if (detail) {
-    pose.rise = detail.rise;
-    pose.transit = detail.transit;
-    pose.set = detail.set;
-    pose.best = detail.best;
-    pose.moonEvent = detail.moonEvent;
-    pose.daysToOpposition = detail.daysToOpposition;
-    pose.daysToMaxElongation = detail.daysToMaxElongation;
-    pose.maxElongationDeg = detail.maxElongationDeg;
-    pose.maxElongationKind = detail.maxElongationKind;
-  }
-  const rect = canvas.getBoundingClientRect();
-  stage.render(pose, rect.width, rect.height, layoutMode(), state.view, observer());
-  paintLabels();
-  paintLive(pose);
-  paintFast(pose);
-  refreshDetail(false);
-  requestAnimationFrame(frame);
+  if (frameFailures < 30) requestAnimationFrame(frame);
 }
 
 function openMenu(): void {
@@ -626,63 +687,90 @@ function useLocation(choice: Location): void {
   state.weather = null;
   state.zone = observerZone(next, null);
   $("#loc-note").textContent = "Location stays on this device.";
-  if (!state.picked) state.planet = bestPlanetTonight(simDate(), observer());
+  if (!state.picked) {
+    try {
+      state.planet = bestPlanetTonight(simDate(), observer());
+    } catch (err) {
+      console.error(err);
+    }
+  }
   syncChrome();
   void loadWeather();
   refreshDetail(true);
 }
 
+function bindMenu(): void {
+  document.querySelector("#menu-btn")?.addEventListener("click", openMenu);
+  document.querySelector(".mw-close")?.addEventListener("click", closeMenu);
+  document.querySelector(".mw-backdrop")?.addEventListener("click", closeMenu);
+}
+
 function wire(): void {
-  const dialog = $<HTMLDialogElement>("#explain");
-  buildMenu();
-  $("#menu-btn").addEventListener("click", openMenu);
-  $(".mw-close").addEventListener("click", closeMenu);
-  $(".mw-backdrop").addEventListener("click", closeMenu);
+  if (wired) return;
+  bindMenu();
+  wired = true;
+  const dialog = document.querySelector<HTMLDialogElement>("#explain");
+  try {
+    buildMenu();
+  } catch (err) {
+    console.error(err);
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (!$<HTMLElement>("#loc-layer").hidden) return;
-    if (dialog.open) {
+    const locLayer = document.querySelector<HTMLElement>("#loc-layer");
+    if (locLayer && !locLayer.hidden) return;
+    if (dialog?.open) {
       dialog.close();
       return;
     }
-    if (!$<HTMLElement>("#view-menu").hidden) {
+    const viewMenu = document.querySelector<HTMLElement>("#view-menu");
+    if (viewMenu && !viewMenu.hidden) {
       closeViewMenu();
-      $<HTMLButtonElement>("#view-btn").focus();
+      document.querySelector<HTMLButtonElement>("#view-btn")?.focus();
       return;
     }
-    if (!$<HTMLElement>("#drawer").hidden) closeMenu();
+    const drawer = document.querySelector<HTMLElement>("#drawer");
+    if (drawer && !drawer.hidden) closeMenu();
   });
-  mountLocationPicker({
-    layer: $<HTMLElement>("#loc-layer"),
-    picker: $<HTMLElement>("#loc-picker"),
-    toggle: $<HTMLButtonElement>("#loc-change"),
-    current: () => state.location,
-    onPlace: (place) => useLocation(place),
-  });
-  $("#view-btn").addEventListener("click", (event) => {
+  const locLayer = document.querySelector<HTMLElement>("#loc-layer");
+  const locPicker = document.querySelector<HTMLElement>("#loc-picker");
+  const locChange = document.querySelector<HTMLButtonElement>("#loc-change");
+  if (locLayer && locPicker && locChange) {
+    mountLocationPicker({
+      layer: locLayer,
+      picker: locPicker,
+      toggle: locChange,
+      current: () => state.location,
+      onPlace: (place) => useLocation(place),
+    });
+  }
+  document.querySelector("#view-btn")?.addEventListener("click", (event) => {
     event.stopPropagation();
-    if ($<HTMLElement>("#view-menu").hidden) openViewMenu();
+    const menu = document.querySelector<HTMLElement>("#view-menu");
+    if (!menu || menu.hidden) openViewMenu();
     else closeViewMenu();
   });
-  $("#view-menu").addEventListener("click", (event) => {
+  document.querySelector("#view-menu")?.addEventListener("click", (event) => {
     const item = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-view]");
     if (!item?.dataset.view || !isViewPreset(item.dataset.view)) return;
     setView(item.dataset.view);
   });
   document.addEventListener("mousedown", (event) => {
     const target = event.target as HTMLElement;
-    if (!$<HTMLElement>("#view-menu").hidden && !target.closest(".view-wrap")) closeViewMenu();
-    if (!dialog.open) return;
-    if ($("#explain-card").contains(target)) return;
+    const viewMenu = document.querySelector<HTMLElement>("#view-menu");
+    if (viewMenu && !viewMenu.hidden && !target.closest(".view-wrap")) closeViewMenu();
+    if (!dialog?.open) return;
+    if (document.querySelector("#explain-card")?.contains(target)) return;
     if (target.closest("#readout button[data-id]")) return;
     dialog.close();
   });
   const repositionExplain = (): void => {
-    if (!dialog.open || !explainAnchor) return;
+    if (!dialog?.open || !explainAnchor) return;
     placeCard(explainAnchor);
     paintLeader();
   };
-  $("#readout").addEventListener("scroll", repositionExplain, { passive: true });
+  try {
+    document.querySelector("#readout")?.addEventListener("scroll", repositionExplain, { passive: true });
   window.addEventListener("scroll", repositionExplain, { passive: true });
   $("#readout").addEventListener("click", (event) => {
     const see = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-see]");
@@ -698,14 +786,14 @@ function wire(): void {
     if (!button?.dataset.id) return;
     showExplain(button.dataset.id, button.dataset.value ?? button.textContent ?? "", button);
   });
-  $("#explain-close").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("click", (event) => {
+  document.querySelector("#explain-close")?.addEventListener("click", () => dialog?.close());
+  dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
   });
-  dialog.addEventListener("close", () => {
+  dialog?.addEventListener("close", () => {
     explainId = null;
     explainAnchor = null;
-    $<SVGSVGElement>("#explain-leader").replaceChildren();
+    document.querySelector<SVGSVGElement>("#explain-leader")?.replaceChildren();
   });
   $("#tabs").addEventListener("click", (event) => {
     const btn = (event.target as HTMLElement).closest("button");
@@ -773,6 +861,9 @@ function wire(): void {
     refreshDetail(true);
     repositionExplain();
   });
+  } catch (err) {
+    console.error(err);
+  }
 }
 
 function nudge(ms: number): void {
@@ -783,16 +874,43 @@ function nudge(ms: number): void {
 }
 
 function boot(): void {
-  wire();
-  syncChrome();
-  const status = $<HTMLElement>("#status");
-  status.hidden = false;
-  status.textContent = "Finding tonight’s planet…";
-  state.zone = observerZone(state.location, null);
-  state.planet = bestPlanetTonight(simDate(), observer());
-  void loadWeather();
-  refreshDetail(true);
+  try {
+    wire();
+  } catch (err) {
+    console.error(err);
+    if (!wired) {
+      bindMenu();
+      wired = true;
+    }
+  }
+  try {
+    syncChrome();
+  } catch (err) {
+    console.error(err);
+  }
+  setStatus("Finding tonight’s planet…");
+  try {
+    state.zone = observerZone(state.location, null);
+    try {
+      state.planet = bestPlanetTonight(simDate(), observer());
+    } catch (err) {
+      console.error(err);
+      state.planet = "jupiter";
+    }
+    void loadWeather();
+    refreshDetail(true);
+    getStage();
+    if (stageFailed) setStatus(detail ? null : "3D view unavailable");
+    if (detail) setStatus(null);
+  } catch (err) {
+    console.error(err);
+    setStatus("Could not start the sky view");
+  }
   requestAnimationFrame(frame);
+  window.setTimeout(() => {
+    const status = document.querySelector<HTMLElement>("#status");
+    if (status && !status.hidden && detail) status.hidden = true;
+  }, 8000);
 }
 
 boot();

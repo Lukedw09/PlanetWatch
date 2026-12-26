@@ -19,6 +19,7 @@ import {
   parseGeocodeResponse,
   placeFromGeocode,
   presetChoices,
+  coordNumber,
   readStoredLocation,
   searchCities,
   selectLocation,
@@ -62,6 +63,13 @@ describe("default location", () => {
     expect(readStoredLocation({ getItem: () => JSON.stringify({ lat: 120, lon: 0, name: "Nope" }) })).toEqual(
       DEFAULT_LOCATION,
     );
+    expect(coordNumber("34.0522")).toBeCloseTo(34.0522, 4);
+    expect(
+      readStoredLocation({
+        getItem: () => JSON.stringify({ name: "Los Angeles", lat: "34.0522", lon: "-118.2437", elevation: "12" }),
+      }),
+    ).toEqual({ name: "Los Angeles", lat: 34.0522, lon: -118.2437, elevation: 12 });
+    expect(readStoredLocation({ getItem: () => JSON.stringify({ lat: "nope", lon: -118 }) })).toEqual(DEFAULT_LOCATION);
     expect(observerZone(DEFAULT_LOCATION, null)).toBe("America/Los_Angeles");
     expect(PRESET_PLACES[0]).toMatchObject({
       name: "Los Angeles",

@@ -108,6 +108,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   white-space: nowrap;
+  pointer-events: none;
 }
 #status[hidden] { display: none; }
 
