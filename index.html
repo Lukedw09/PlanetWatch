@@ -174,6 +174,19 @@
       </div>
     </div>
 
+    <div id="events-layer" class="events-layer" hidden>
+      <button type="button" class="events-backdrop" aria-label="Close significant events"></button>
+      <div id="events-panel" class="events-panel" role="dialog" aria-modal="true" aria-labelledby="events-title">
+        <div class="events-head">
+          <p id="events-title" class="kicker">Significant Events</p>
+          <button id="events-close" type="button">Close</button>
+        </div>
+        <p id="events-range" class="events-range"></p>
+        <ol id="events-list" class="events-list"></ol>
+        <p id="events-empty" class="events-empty" hidden>No major events in the next 7 days.</p>
+      </div>
+    </div>
+
     <div id="loc-layer" class="loc-layer" hidden>
       <button type="button" class="loc-backdrop" aria-label="Close place search"></button>
       <div id="loc-picker" class="loc-picker" role="dialog" aria-modal="true" aria-labelledby="loc-picker-title">

@@ -354,7 +354,8 @@ export function nextGrsTransit(date: Date): Date {
     const cm = jupiterCentralMeridianII(when);
     const lon = grsSystemIILongitude(when);
     const delta = (lon - cm + 360) % 360;
-    if (delta < 0.03) break;
+    // A converged transit can land a hair past the meridian, so 360° is also done.
+    if (delta < 0.03 || delta > 359.97) break;
     t += (delta / 870.27) * 86400000;
   }
   return new Date(t);

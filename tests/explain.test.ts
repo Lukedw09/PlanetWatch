@@ -20,7 +20,6 @@ const IDS = [
   "lighttime",
   "elongation",
   "grs",
-  "moonevent",
   "ringtilt",
   "ringspan",
   "opposition",
