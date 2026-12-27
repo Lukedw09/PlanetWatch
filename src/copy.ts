@@ -37,7 +37,7 @@ export function seeingSentence(level: SeeLevel, s: PlanetSnapshot, timeZone: str
     if (level === "bino") {
       return `Steady binoculars show Jupiter as a tiny disk ${place}, with up to four starlike moons beside it.`;
     }
-    const grs = s.grsTransit ? ` The Great Red Spot crosses the middle of the disk at the time below.` : "";
+    const grs = s.grsTransit ? ` The Great Red Spot crossings for the next week are listed under Significant Events.` : "";
     return `A small telescope shows the cloud belts on a ${size.toFixed(0)}″ disk ${place}.${grs} ${cap(event)}.`;
   }
 
@@ -101,24 +101,9 @@ export interface Highlight {
   sub?: string;
 }
 
-export function highlightRows(s: PlanetSnapshot, timeZone: string): Highlight[] {
+export function highlightRows(s: PlanetSnapshot, _timeZone: string): Highlight[] {
   const rows: Highlight[] = [];
-  if (s.id === "jupiter") {
-    const grs = formatWhen(s.grsTransit, timeZone);
-    rows.push({
-      id: "grs",
-      k: "Great Red Spot",
-      v: grs ? grs.local : "—",
-      sub: grs ? `${grs.ut} · next central-meridian transit` : undefined,
-    });
-    const ev = s.moonEvent ? formatWhen(s.moonEvent.time, timeZone) : null;
-    rows.push({
-      id: "moonevent",
-      k: "Moon event",
-      v: s.moonEvent ? s.moonEvent.text : "None in the next 36 hours",
-      sub: ev ? `${ev.local} · ${ev.ut}` : undefined,
-    });
-  } else if (s.id === "saturn" && s.ringTiltDeg != null) {
+  if (s.id === "saturn" && s.ringTiltDeg != null) {
     const face = s.ringFace === "edge" ? "edge-on" : `${s.ringFace} face`;
     rows.push({
       id: "ringtilt",

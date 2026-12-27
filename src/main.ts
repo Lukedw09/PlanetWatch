@@ -19,6 +19,7 @@ import {
   type PlanetSnapshot,
   type SeeLevel,
 } from "./ephemeris";
+import { listSignificantEvents } from "./events";
 import { popupCopy } from "./explain";
 import { drawPlanetIcon, setLiveFavicon } from "./icons";
 import { leftColumnLayout, type Box } from "./layout";
@@ -169,6 +170,54 @@ function closeViewMenu(): void {
   btn?.setAttribute("aria-expanded", "false");
 }
 
+function eventsLayer(): HTMLElement | null {
+  return document.querySelector<HTMLElement>("#events-layer");
+}
+
+function eventsAreOpen(): boolean {
+  const layer = eventsLayer();
+  return !!layer && !layer.hidden;
+}
+
+function paintSignificantEvents(): void {
+  const list = document.querySelector<HTMLOListElement>("#events-list");
+  const empty = document.querySelector<HTMLElement>("#events-empty");
+  const range = document.querySelector<HTMLElement>("#events-range");
+  if (!list || !empty || !range) return;
+  const from = simDate();
+  const start = formatWhen(from, state.zone);
+  range.textContent = `${detail?.name ?? "Planet"} · next 7 days from ${start?.local ?? "now"} · ${state.location.name}`;
+  const events = listSignificantEvents(state.planet, from, observer());
+  list.replaceChildren();
+  for (const event of events) {
+    const when = formatWhen(event.time, state.zone);
+    const item = document.createElement("li");
+    item.innerHTML = `<span class="when">${esc(when?.local ?? "—")}</span><span class="ut">${esc(when?.ut ?? "")}</span><span class="what">${esc(event.title)}</span><span class="detail">${esc(event.detail)}</span>`;
+    list.append(item);
+  }
+  empty.hidden = events.length > 0;
+  list.hidden = events.length === 0;
+}
+
+function openSignificantEvents(): void {
+  const layer = eventsLayer();
+  if (!layer) return;
+  document.querySelector<HTMLDialogElement>("#explain")?.close();
+  paintSignificantEvents();
+  layer.hidden = false;
+  document.querySelector<HTMLButtonElement>("#events-open")?.setAttribute("aria-expanded", "true");
+  document.querySelector<HTMLButtonElement>("#events-close")?.focus();
+}
+
+function closeSignificantEvents(restoreFocus = true): void {
+  const layer = eventsLayer();
+  if (!layer || layer.hidden) return;
+  layer.hidden = true;
+  const btn = document.querySelector<HTMLButtonElement>("#events-open");
+  btn?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) btn?.focus();
+}
+
 function setView(preset: ViewPreset): void {
   state.view = preset;
   const box = deviceStorage();
@@ -299,7 +348,7 @@ function mountReadout(snap: PlanetSnapshot): void {
   const highlights = highlightRows(snap, state.zone).map((h) => row(h.id, h.k)).join("");
   $("#readout").innerHTML = `
     <h2>${esc(snap.name)}</h2>
-    <div class="row"><div class="k">Visibility</div><button type="button" class="v" data-id="visibility" data-value=""><span class="badge" data-live="visibility"></span></button></div>
+    <div class="row"><div class="k">Visibility</div><div class="vis-line"><button type="button" class="v" data-id="visibility" data-value=""><span class="badge" data-live="visibility"></span></button><button type="button" class="events-pill" id="events-open" aria-haspopup="dialog" aria-expanded="false" aria-controls="events-panel">Significant Events</button></div></div>
     <p class="cloud-line" data-live="cloud"></p>
     <div class="k">What you'll see</div>
     <div class="see-toggle" role="group" aria-label="What you'll see">
@@ -517,6 +566,10 @@ function refreshDetail(force = false): void {
     paintSlow(detail);
     paintFast(detail);
     paintMenu();
+    if (eventsAreOpen()) {
+      document.querySelector("#events-open")?.setAttribute("aria-expanded", "true");
+      paintSignificantEvents();
+    }
     setStatus(null);
   } catch (err) {
     console.error(err);
@@ -716,6 +769,10 @@ function wire(): void {
     if (event.key !== "Escape") return;
     const locLayer = document.querySelector<HTMLElement>("#loc-layer");
     if (locLayer && !locLayer.hidden) return;
+    if (eventsAreOpen()) {
+      closeSignificantEvents();
+      return;
+    }
     if (dialog?.open) {
       dialog.close();
       return;
@@ -769,7 +826,15 @@ function wire(): void {
   try {
     document.querySelector("#readout")?.addEventListener("scroll", repositionExplain, { passive: true });
   window.addEventListener("scroll", repositionExplain, { passive: true });
+  document.querySelector("#events-close")?.addEventListener("click", () => closeSignificantEvents());
+  document.querySelector(".events-backdrop")?.addEventListener("click", () => closeSignificantEvents());
   $("#readout").addEventListener("click", (event) => {
+    const eventsBtn = (event.target as HTMLElement).closest<HTMLButtonElement>("#events-open, .events-pill");
+    if (eventsBtn) {
+      if (eventsAreOpen()) closeSignificantEvents(false);
+      else openSignificantEvents();
+      return;
+    }
     const see = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-see]");
     if (see?.dataset.see) {
       state.see = see.dataset.see as SeeLevel;

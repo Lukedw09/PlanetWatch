@@ -712,15 +712,18 @@ function saturnBleed(host: HTMLElement, snap: PlanetSnapshot, half: number): num
   let lo = Math.min(want, metrics.bezelOuter + 10);
   let hi = want;
   let rx = lo;
+  // The dial canvas is a square of half-size `rx`, so the square itself
+  // must stay inside the viewport even when the ring ellipse is flatter.
+  const canvasRoom = Math.min(roomX, roomY);
   for (let i = 0; i < 16; i++) {
     const mid = (lo + hi) / 2;
     const ext = saturnRingExtents(mid, snap.subLatDeg, pa);
-    if (ext.hx <= roomX - 1 && ext.hy <= roomY - 1) {
+    if (ext.hx <= roomX - 1 && ext.hy <= roomY - 1 && mid <= canvasRoom - 1) {
       rx = mid;
       lo = mid;
     } else hi = mid;
   }
-  return Math.max(4, rx - half);
+  return Math.max(0, Math.min(rx, canvasRoom) - half);
 }
 
 /** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
