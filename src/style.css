@@ -867,9 +867,7 @@ body:has(.loc-layer:not([hidden])) { overflow: hidden; }
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: rgba(5, 7, 11, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: rgba(5, 7, 11, 0.32);
   cursor: pointer;
 }
 .loc-picker {
