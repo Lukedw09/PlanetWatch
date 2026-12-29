@@ -141,7 +141,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 15px;
+  gap: 8px;
   padding: 0 2px;
   pointer-events: none;
 }
@@ -172,15 +172,15 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 #dist-caption {
   position: static;
   margin: 0;
-  height: 12px;
-  line-height: 12px;
+  min-height: 12px;
+  line-height: 13px;
   color: var(--olive-hi);
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11px;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
 }
 .track .line {
   position: absolute;
@@ -755,8 +755,12 @@ body[data-planet="saturn"] #dist-planet {
     pointer-events: none;
     overflow: hidden;
   }
-  #distance { padding: 4px 12px 8px; }
-  #dist-caption { font-size: 11px; }
+  #distance { padding: 4px 10px 8px; }
+  #dist-caption {
+    font-size: 10.5px;
+    letter-spacing: -0.04em;
+    white-space: nowrap;
+  }
   #tabs { display: flex; gap: 8px; padding: 4px 12px 8px; }
   #tabs button {
     flex: 1;

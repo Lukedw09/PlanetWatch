@@ -1063,6 +1063,18 @@ export function distanceTickAlign(fraction: number): "start" | "mid" | "end" {
   return "mid";
 }
 
+/** Percent of this planet's farthest Earth distance, rounded and clamped to 0–100. */
+export function maxDistancePct(distanceAu: number, maxAu: number): number {
+  if (!(maxAu > 0) || !Number.isFinite(distanceAu) || !Number.isFinite(maxAu)) return 0;
+  return Math.min(100, Math.max(0, Math.round((distanceAu / maxAu) * 100)));
+}
+
+export function distanceCaption(distanceAu: number, distanceKm: number, maxAu: number): string {
+  const million = distanceKm / 1e6;
+  const km = `${million >= 100 ? million.toFixed(0) : million.toFixed(1)} million km`;
+  return `${distanceAu.toFixed(2)} AU · ${km} · ${maxDistancePct(distanceAu, maxAu)}% of max distance`;
+}
+
 export function updateDistance(snap: PlanetSnapshot): void {
   const ticks = document.getElementById("dist-ticks");
   const marker = document.getElementById("dist-planet") as HTMLCanvasElement | null;
@@ -1072,11 +1084,10 @@ export function updateDistance(snap: PlanetSnapshot): void {
   const span = snap.maxAu - snap.minAu || 1;
   const t = Math.min(1, Math.max(0, (snap.distanceAu - snap.minAu) / span));
   marker.style.left = `${t * 100}%`;
-  const million = snap.distanceKm / 1e6;
-  caption.textContent = `${snap.distanceAu.toFixed(2)} AU · ${million >= 100 ? million.toFixed(0) : million.toFixed(1)} million km`;
+  caption.textContent = distanceCaption(snap.distanceAu, snap.distanceKm, snap.maxAu);
   root.setAttribute(
     "aria-label",
-    `Earth to ${snap.name}, ${snap.distanceAu.toFixed(2)} astronomical units, between ${snap.minAu} and ${snap.maxAu}`,
+    `Earth to ${snap.name}, ${snap.distanceAu.toFixed(2)} astronomical units, ${maxDistancePct(snap.distanceAu, snap.maxAu)}% of max distance, between ${snap.minAu} and ${snap.maxAu}`,
   );
   const key = `${snap.id}:${snap.minAu}:${snap.maxAu}`;
   if (ticks.dataset.key !== key) {
