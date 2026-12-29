@@ -5,6 +5,40 @@
   left: max(10px, env(safe-area-inset-left));
 }
 
+.sky-find-nav {
+  display: none;
+}
+
+.sky-find-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(84, 156, 168, 0.55);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fce4b4;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sky-find-btn svg {
+  display: block;
+  flex: none;
+}
+
+@media (max-width: 860px) {
+  .sky-find-nav {
+    display: block;
+    position: fixed;
+    z-index: 40;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+  }
+}
+
 .mw-nav-btn,
 .mw-close {
   min-height: 32px;

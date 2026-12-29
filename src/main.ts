@@ -35,6 +35,7 @@ import {
 import { observerZone, readStoredLocation, selectLocation, writeStoredLocation } from "./place";
 import { clampPlayOffset, formatOffset, scrubHoursFor } from "./playback";
 import { PlanetStage } from "./scene";
+import { mountSkyFinder } from "./skyFinderView";
 import { fetchWeather, formatTemps, weatherName, weatherSvg, type Weather } from "./weather";
 
 function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
@@ -72,6 +73,7 @@ let lastStamp = performance.now();
 let weatherAbort: AbortController | null = null;
 let weatherEpoch = 0;
 let frameFailures = 0;
+let skyFinder: { tick: (snap: PlanetSnapshot) => void; close: () => void } | null = null;
 
 function setStatus(text: string | null): void {
   const status = document.querySelector<HTMLElement>("#status");
@@ -676,6 +678,7 @@ function frame(now: number): void {
     paintLabels();
     paintLive(pose);
     paintFast(pose);
+    skyFinder?.tick(pose);
     refreshDetail(false);
     frameFailures = 0;
   } catch (err) {
@@ -758,6 +761,11 @@ function bindMenu(): void {
 function wire(): void {
   if (wired) return;
   bindMenu();
+  skyFinder = mountSkyFinder({
+    snapshot: () => detail,
+    zone: () => state.zone,
+    isMobile: () => layoutMode() === "mobile",
+  });
   wired = true;
   const dialog = document.querySelector<HTMLDialogElement>("#explain");
   try {
@@ -771,6 +779,11 @@ function wire(): void {
     if (locLayer && !locLayer.hidden) return;
     if (eventsAreOpen()) {
       closeSignificantEvents();
+      return;
+    }
+    const skyLayer = document.querySelector<HTMLElement>("#sky-finder");
+    if (skyLayer && !skyLayer.hidden) {
+      skyFinder?.close();
       return;
     }
     if (dialog?.open) {

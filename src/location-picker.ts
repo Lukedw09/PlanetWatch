@@ -63,7 +63,7 @@ export function mountLocationPicker(options: {
   }
 
   function setInert(on: boolean): void {
-    for (const sel of ["#app", ".mw-nav", "#drawer"]) {
+    for (const sel of ["#app", ".mw-nav", ".sky-find-nav", "#drawer"]) {
       document.querySelector(sel)?.toggleAttribute("inert", on);
     }
   }

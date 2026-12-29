@@ -163,6 +163,23 @@
     <nav class="mw-nav" aria-label="Planets">
       <button type="button" class="mw-nav-btn" id="menu-btn" aria-expanded="false" aria-controls="drawer">Menu</button>
     </nav>
+    <nav class="sky-find-nav" aria-label="Sky finder">
+      <button
+        type="button"
+        class="sky-find-btn"
+        id="sky-find-btn"
+        aria-haspopup="dialog"
+        aria-expanded="false"
+        aria-controls="sky-finder"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path d="M8 2.4v1.6M8 12v1.6M2.4 8h1.6M12 8h1.6" stroke="currentColor" stroke-width="1.1" />
+          <path d="M8 4.2 9.3 8 8 11.8 6.7 8Z" fill="currentColor" />
+        </svg>
+        Find
+      </button>
+    </nav>
     <div class="mw-drawer" id="drawer" hidden>
       <button type="button" class="mw-backdrop" aria-label="Close menu"></button>
       <div class="mw-panel" role="dialog" aria-label="Planets tonight">
@@ -221,6 +238,40 @@
         </form>
       </div>
     </div>
+    <div id="sky-finder" class="sky-finder" hidden>
+      <button type="button" class="sky-find-backdrop" aria-label="Close sky finder"></button>
+      <div id="sky-find-card" class="sky-find-card" role="dialog" aria-modal="true" aria-labelledby="sky-find-name">
+        <div class="sky-find-head">
+          <div>
+            <p class="kicker">Sky Finder</p>
+            <h2 id="sky-find-name">Planet</h2>
+          </div>
+          <button id="sky-find-close" type="button">Close</button>
+        </div>
+        <p class="sky-find-target">
+          <span>Azimuth <strong id="sky-find-az">—</strong></span>
+          <span>Altitude <strong id="sky-find-alt">—</strong></span>
+        </p>
+        <div class="sky-find-body">
+          <svg id="sky-find-dial" class="sky-find-dial" role="img" aria-label="Azimuth compass"></svg>
+          <div class="sky-find-altbar" aria-hidden="true">
+            <span class="sky-find-alt-label top">+90°</span>
+            <div class="sky-find-alt-track">
+              <span class="sky-find-horizon"></span>
+              <span id="sky-find-alt-target" class="sky-find-alt-target"></span>
+              <span id="sky-find-alt-phone" class="sky-find-alt-phone" hidden></span>
+            </div>
+            <span class="sky-find-alt-label bot">−90°</span>
+          </div>
+        </div>
+        <p id="sky-find-turn" class="sky-find-cue" hidden></p>
+        <p id="sky-find-tilt" class="sky-find-cue" hidden></p>
+        <p id="sky-find-lock" class="sky-find-lock" hidden></p>
+        <p id="sky-find-below" class="sky-find-below" hidden></p>
+        <button id="sky-find-enable" type="button" hidden>Enable live compass</button>
+      </div>
+    </div>
+
     <dialog id="explain">
       <svg id="explain-leader" aria-hidden="true"></svg>
       <div class="explain-card" id="explain-card">
