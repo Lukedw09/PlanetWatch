@@ -29,9 +29,11 @@ import {
   formatRollDeg,
   isViewPreset,
   readStoredViewAdjust,
+  VIEW_STORAGE_KEY,
   viewAdjustLabel,
   screenPoleAngle,
   viewCameraUp,
+  resetViewAdjust,
   viewFromPreset,
   viewPill,
   wrapRollDeg,
@@ -55,7 +57,7 @@ function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 }
 
 const initialLocation = readStoredLocation(deviceStorage());
-const initialView = readStoredViewAdjust(deviceStorage());
+const initialView = loadStoredView();
 const state = {
   planet: "jupiter" as PlanetId,
   offsetMs: 0,
@@ -158,6 +160,19 @@ function persistView(): void {
   if (box) writeStoredViewAdjust(box, state.view);
 }
 
+function loadStoredView(): ViewAdjust {
+  const box = deviceStorage();
+  const view = readStoredViewAdjust(box);
+  if (!box) return view;
+  try {
+    const raw = box.getItem(VIEW_STORAGE_KEY);
+    if (raw != null && raw !== "" && raw !== JSON.stringify(view)) writeStoredViewAdjust(box, view);
+  } catch {
+    /* Keep the migrated in-memory view if rewriting storage fails. */
+  }
+  return view;
+}
+
 function syncViewChrome(): void {
   const btn = document.querySelector<HTMLButtonElement>("#view-btn");
   if (btn) {
@@ -176,7 +191,7 @@ function syncViewChrome(): void {
   const readout = document.querySelector<HTMLElement>("#view-roll-readout");
   if (readout) readout.textContent = formatRollDeg(roll);
   const reset = document.querySelector<HTMLButtonElement>("#view-roll-reset");
-  if (reset) reset.disabled = roll === 0;
+  if (reset) reset.disabled = roll === 0 && !state.view.mirror;
   document.querySelector<HTMLButtonElement>("#view-mirror")?.setAttribute("aria-pressed", String(state.view.mirror));
 }
 
@@ -874,7 +889,7 @@ function wire(): void {
   });
   document.querySelector("#view-roll-reset")?.addEventListener("click", (event) => {
     event.stopPropagation();
-    setViewRoll(0);
+    setView(resetViewAdjust(state.view));
   });
   document.querySelector("#view-roll-flip")?.addEventListener("click", (event) => {
     event.stopPropagation();

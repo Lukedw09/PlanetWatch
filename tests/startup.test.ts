@@ -39,7 +39,7 @@ describe("startup resilience", () => {
     expect([zenith.x, zenith.y, zenith.z].every(Number.isFinite)).toBe(true);
     for (const planet of PLANETS) {
       const snap = planetSnapshot(planet.id, WHEN, LA, { night: true, events: planet.id === "jupiter" });
-      for (const preset of ["sky", "north", "sct", "mirror"] as const) {
+      for (const preset of ["sky", "north"] as const) {
         const up = cameraUp(preset, snap.toEarth, zenith, snap.north);
         expect([up.x, up.y, up.z].every(Number.isFinite), `${planet.id} ${preset}`).toBe(true);
       }

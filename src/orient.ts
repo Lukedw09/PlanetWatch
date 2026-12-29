@@ -15,7 +15,10 @@ import {
 /** Same outer radius the Saturn ring mesh uses in the 3D stage. */
 export const SATURN_RING_OUTER = 2.34;
 
-export type ViewPreset = "sky" | "north" | "sct" | "mirror";
+export type ViewPreset = "sky" | "north";
+
+/** Older saved presets that now map onto Sky plus roll or mirror. */
+type LegacyViewPreset = "sct" | "mirror";
 
 export const VIEW_STORAGE_KEY = "planetwatch.view";
 
@@ -44,8 +47,6 @@ export const VIEW_PRESETS: readonly {
 }[] = [
   { id: "sky", label: "Sky (Zenith up)" },
   { id: "north", label: "Celestial North Up" },
-  { id: "sct", label: "SCT camera (180°)" },
-  { id: "mirror", label: "SCT + diagonal (mirror)" },
 ];
 
 /** Closed View pill label. The active preset stays in the open menu and aria-label. */
@@ -54,7 +55,11 @@ export const VIEW_PILL = "View";
 const CELESTIAL_NORTH: Vec3 = { x: 0, y: 0, z: 1 };
 
 export function isViewPreset(value: unknown): value is ViewPreset {
-  return value === "sky" || value === "north" || value === "sct" || value === "mirror";
+  return value === "sky" || value === "north";
+}
+
+function isLegacyViewPreset(value: unknown): value is LegacyViewPreset {
+  return value === "sct" || value === "mirror";
 }
 
 export function viewPill(): string {
@@ -95,23 +100,43 @@ export function flipRollDeg(deg: number): number {
   return rolled === -180 ? 180 : rolled;
 }
 
-export function presetMirror(preset: ViewPreset): boolean {
-  return preset === "mirror";
+/** Selecting a reference frame restores that frame with no extra roll or mirror. */
+export function viewFromPreset(preset: ViewPreset): ViewAdjust {
+  return { preset, rollDeg: DEFAULT_ROLL_DEG, mirror: false };
 }
 
-/** Selecting a preset restores that preset's native roll and mirror. */
-export function viewFromPreset(preset: ViewPreset): ViewAdjust {
-  return { preset, rollDeg: DEFAULT_ROLL_DEG, mirror: presetMirror(preset) };
+/** Reset keeps the current reference frame and clears roll and mirror. */
+export function resetViewAdjust(view: ViewAdjust): ViewAdjust {
+  return { preset: view.preset, rollDeg: DEFAULT_ROLL_DEG, mirror: false };
+}
+
+function migrateLegacyPreset(preset: LegacyViewPreset, rollDeg: number, mirror: boolean | undefined): ViewAdjust {
+  if (preset === "sct") {
+    return {
+      preset: "sky",
+      rollDeg: wrapRollDeg(rollDeg + 180),
+      mirror: mirror ?? false,
+    };
+  }
+  return {
+    preset: "sky",
+    rollDeg,
+    mirror: mirror ?? true,
+  };
 }
 
 export function normalizeViewAdjust(value: unknown): ViewAdjust {
+  if (value === "sct" || value === "mirror") {
+    return migrateLegacyPreset(value, DEFAULT_ROLL_DEG, undefined);
+  }
   if (isViewPreset(value)) return viewFromPreset(value);
   if (!value || typeof value !== "object") return { ...DEFAULT_VIEW_ADJUST };
   const row = value as { preset?: unknown; rollDeg?: unknown; mirror?: unknown };
-  const preset = isViewPreset(row.preset) ? row.preset : DEFAULT_VIEW;
   const rollDeg = typeof row.rollDeg === "number" ? wrapRollDeg(row.rollDeg) : DEFAULT_ROLL_DEG;
-  const mirror = typeof row.mirror === "boolean" ? row.mirror : presetMirror(preset);
-  return { preset, rollDeg, mirror };
+  const mirror = typeof row.mirror === "boolean" ? row.mirror : undefined;
+  if (isLegacyViewPreset(row.preset)) return migrateLegacyPreset(row.preset, rollDeg, mirror);
+  const preset = isViewPreset(row.preset) ? row.preset : DEFAULT_VIEW;
+  return { preset, rollDeg, mirror: mirror ?? false };
 }
 
 export function readStoredViewAdjust(storage: Pick<Storage, "getItem"> | null): ViewAdjust {
@@ -119,7 +144,7 @@ export function readStoredViewAdjust(storage: Pick<Storage, "getItem"> | null): 
   try {
     const raw = storage.getItem(VIEW_STORAGE_KEY);
     if (raw == null || raw === "") return { ...DEFAULT_VIEW_ADJUST };
-    if (isViewPreset(raw)) return viewFromPreset(raw);
+    if (isViewPreset(raw) || isLegacyViewPreset(raw)) return normalizeViewAdjust(raw);
     try {
       return normalizeViewAdjust(JSON.parse(raw) as unknown);
     } catch {
@@ -206,11 +231,7 @@ export function skyPositionAngle(dir: Vec3, toEarth: Vec3): number {
   return Math.atan2(dot(point, east), dot(point, cel));
 }
 
-export function viewMirror(preset: ViewPreset): boolean {
-  return presetMirror(preset);
-}
-
-/** World-space camera up for a preset, already projected onto the sky plane. */
+/** World-space camera up for a reference frame, already projected onto the sky plane. */
 export function cameraUp(
   preset: ViewPreset,
   toEarth: Vec3,
@@ -223,9 +244,7 @@ export function cameraUp(
     }
     return projectOnSky(CELESTIAL_NORTH, toEarth);
   }
-  const zenithUp = projectOnSky(zenith, toEarth);
-  if (preset === "sct") return scale(zenithUp, -1);
-  return zenithUp;
+  return projectOnSky(zenith, toEarth);
 }
 
 /** Rotate `v` around `axis` by `rad` radians, right-hand rule. */

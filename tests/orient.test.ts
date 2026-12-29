@@ -23,13 +23,13 @@ import {
   projectOnSky,
   readStoredView,
   readStoredViewAdjust,
+  resetViewAdjust,
   saturnFitBodyPx,
   screenPoleAngle,
   signedHourAngleHours,
   skyPositionAngle,
   viewCameraUp,
   viewFromPreset,
-  viewMirror,
   viewOrientationLabel,
   viewPill,
   wrapRollDeg,
@@ -66,20 +66,17 @@ describe("default view and Los Angeles observer", () => {
     expect(DEFAULT_LOCATION.name).toBe("Los Angeles");
     expect(readStoredView(null)).toBe("sky");
     expect(viewPill()).toBe("View");
+    expect(VIEW_PRESETS.map((row) => row.id)).toEqual(["sky", "north"]);
     expect(VIEW_PRESETS.find((row) => row.id === "sky")?.label).toBe("Sky (Zenith up)");
     expect(VIEW_PRESETS.find((row) => row.id === "north")?.label).toBe("Celestial North Up");
-    expect(VIEW_PRESETS.find((row) => row.id === "sct")?.label).toBe("SCT camera (180°)");
-    expect(VIEW_PRESETS.find((row) => row.id === "mirror")?.label).toBe("SCT + diagonal (mirror)");
     expect(viewOrientationLabel("sky")).toBe("View orientation: Sky (Zenith up)");
     expect(viewOrientationLabel("north")).toBe("View orientation: Celestial North Up");
-    expect(viewOrientationLabel("sct")).toBe("View orientation: SCT camera (180°)");
-    expect(viewOrientationLabel("mirror")).toBe("View orientation: SCT + diagonal (mirror)");
   });
 
-  it("round-trips the four presets through localStorage and ignores junk", () => {
+  it("round-trips the two reference frames through localStorage and ignores junk", () => {
     const box = memory();
     expect(readStoredView(box)).toBe("sky");
-    for (const preset of ["sky", "north", "sct", "mirror"] as const) {
+    for (const preset of ["sky", "north"] as const) {
       expect(writeStoredView(box, preset)).toBe(true);
       expect(readStoredView(box)).toBe(preset);
     }
@@ -137,17 +134,16 @@ describe("parallactic angle from Los Angeles", () => {
   });
 });
 
-describe("four view presets", () => {
+describe("two view reference frames", () => {
   const transit = saturnEvent("transit");
   const rise = new Date(saturnEvent("rise").getTime() + 40 * 60 * 1000);
 
-  it("puts celestial north up, zenith up, zenith down, and mirrors only the diagonal preset", () => {
+  it("puts celestial north up and zenith up, with Sky + 180° covering the old SCT camera", () => {
     const snap = planetSnapshot("saturn", rise, LA);
     const zenith = zenithDirection(rise, LA);
     const northUp = cameraUp("north", snap.toEarth, zenith, snap.north);
     const skyUp = cameraUp("sky", snap.toEarth, zenith, snap.north);
-    const sctUp = cameraUp("sct", snap.toEarth, zenith, snap.north);
-    const mirrorUp = cameraUp("mirror", snap.toEarth, zenith, snap.north);
+    const flippedUp = viewCameraUp({ preset: "sky", rollDeg: 180, mirror: false }, snap.toEarth, zenith, snap.north);
     const celestial = projectOnSky({ x: 0, y: 0, z: 1 }, snap.toEarth);
     const zenithSky = projectOnSky(zenith, snap.toEarth);
 
@@ -159,18 +155,9 @@ describe("four view presets", () => {
     expect(skyUp.y).toBeCloseTo(zenithSky.y, 6);
     expect(skyUp.z).toBeCloseTo(zenithSky.z, 6);
 
-    expect(sctUp.x).toBeCloseTo(-zenithSky.x, 6);
-    expect(sctUp.y).toBeCloseTo(-zenithSky.y, 6);
-    expect(sctUp.z).toBeCloseTo(-zenithSky.z, 6);
-
-    expect(mirrorUp.x).toBeCloseTo(skyUp.x, 6);
-    expect(mirrorUp.y).toBeCloseTo(skyUp.y, 6);
-    expect(mirrorUp.z).toBeCloseTo(skyUp.z, 6);
-
-    expect(viewMirror("sky")).toBe(false);
-    expect(viewMirror("north")).toBe(false);
-    expect(viewMirror("sct")).toBe(false);
-    expect(viewMirror("mirror")).toBe(true);
+    expect(flippedUp.x).toBeCloseTo(-zenithSky.x, 6);
+    expect(flippedUp.y).toBeCloseTo(-zenithSky.y, 6);
+    expect(flippedUp.z).toBeCloseTo(-zenithSky.z, 6);
   });
 
   it("aligns Sky with North at transit, then rolls Saturn's pole with the parallactic angle", () => {
@@ -190,8 +177,13 @@ describe("four view presets", () => {
     const rolled = screenPoleAngle(riseSnap.north, riseSnap.toEarth, skyUp);
     expect(rolled).toBeCloseTo(celestialPA - q, 5);
 
-    const sctUp = cameraUp("sct", riseSnap.toEarth, riseZenith, riseSnap.north);
-    const flipped = screenPoleAngle(riseSnap.north, riseSnap.toEarth, sctUp);
+    const flippedUp = viewCameraUp(
+      { preset: "sky", rollDeg: 180, mirror: false },
+      riseSnap.toEarth,
+      riseZenith,
+      riseSnap.north,
+    );
+    const flipped = screenPoleAngle(riseSnap.north, riseSnap.toEarth, flippedUp);
     const delta = Math.atan2(Math.sin(flipped - rolled), Math.cos(flipped - rolled));
     expect(Math.abs(delta)).toBeCloseTo(Math.PI, 5);
   });
@@ -212,11 +204,14 @@ describe("roll and mirror on top of a preset", () => {
     expect(flipRollDeg(-9)).toBe(171);
   });
 
-  it("syncs presets: diagonal enables Mirror, the others clear Mirror and Roll", () => {
+  it("selecting a reference frame clears Roll and Mirror, and Reset does the same", () => {
     expect(viewFromPreset("sky")).toEqual({ preset: "sky", rollDeg: 0, mirror: false });
     expect(viewFromPreset("north")).toEqual({ preset: "north", rollDeg: 0, mirror: false });
-    expect(viewFromPreset("sct")).toEqual({ preset: "sct", rollDeg: 0, mirror: false });
-    expect(viewFromPreset("mirror")).toEqual({ preset: "mirror", rollDeg: 0, mirror: true });
+    expect(resetViewAdjust({ preset: "north", rollDeg: -9, mirror: true })).toEqual({
+      preset: "north",
+      rollDeg: 0,
+      mirror: false,
+    });
   });
 
   it("rolls camera-up through 0°, 90°, 180°, and −180° without leaving the sky plane", () => {
@@ -227,17 +222,17 @@ describe("roll and mirror on top of a preset", () => {
     const up90 = viewCameraUp({ ...sky, rollDeg: 90 }, snap.toEarth, zenith, snap.north);
     const up180 = viewCameraUp({ ...sky, rollDeg: 180 }, snap.toEarth, zenith, snap.north);
     const upNeg180 = viewCameraUp({ ...sky, rollDeg: -180 }, snap.toEarth, zenith, snap.north);
-    const sctUp = cameraUp("sct", snap.toEarth, zenith, snap.north);
+    const zenithSky = cameraUp("sky", snap.toEarth, zenith, snap.north);
 
-    expect(up0.x).toBeCloseTo(cameraUp("sky", snap.toEarth, zenith, snap.north).x, 6);
+    expect(up0.x).toBeCloseTo(zenithSky.x, 6);
     expect(dot(up0, snap.toEarth)).toBeCloseTo(0, 6);
     expect(dot(up90, snap.toEarth)).toBeCloseTo(0, 6);
     expect(dot(up0, up90)).toBeCloseTo(0, 5);
     expect(dot(up180, up0)).toBeCloseTo(-1, 5);
     expect(dot(upNeg180, up180)).toBeCloseTo(1, 5);
-    expect(up180.x).toBeCloseTo(sctUp.x, 5);
-    expect(up180.y).toBeCloseTo(sctUp.y, 5);
-    expect(up180.z).toBeCloseTo(sctUp.z, 5);
+    expect(up180.x).toBeCloseTo(-zenithSky.x, 5);
+    expect(up180.y).toBeCloseTo(-zenithSky.y, 5);
+    expect(up180.z).toBeCloseTo(-zenithSky.z, 5);
   });
 
   it("keeps the compass pole angle locked to the globe after roll", () => {
@@ -256,14 +251,20 @@ describe("roll and mirror on top of a preset", () => {
     expect(dot(rolled, northUp)).toBeCloseTo(0, 5);
   });
 
-  it("persists preset, roll, and mirror, and still reads a legacy preset string", () => {
+  it("persists preset, roll, and mirror, and migrates legacy SCT presets onto Sky", () => {
     const box = memory();
     expect(readStoredViewAdjust(box)).toEqual(DEFAULT_VIEW_ADJUST);
     const saved = { preset: "north" as const, rollDeg: -9, mirror: true };
     expect(writeStoredViewAdjust(box, saved)).toBe(true);
     expect(readStoredViewAdjust(box)).toEqual(saved);
+    box.setItem(VIEW_STORAGE_KEY, "sct");
+    expect(readStoredViewAdjust(box)).toEqual({ preset: "sky", rollDeg: 180, mirror: false });
     box.setItem(VIEW_STORAGE_KEY, "mirror");
-    expect(readStoredViewAdjust(box)).toEqual({ preset: "mirror", rollDeg: 0, mirror: true });
+    expect(readStoredViewAdjust(box)).toEqual({ preset: "sky", rollDeg: 0, mirror: true });
+    box.setItem(VIEW_STORAGE_KEY, JSON.stringify({ preset: "sct", rollDeg: 12, mirror: true }));
+    expect(readStoredViewAdjust(box)).toEqual({ preset: "sky", rollDeg: -168, mirror: true });
+    box.setItem(VIEW_STORAGE_KEY, JSON.stringify({ preset: "mirror", rollDeg: -9, mirror: true }));
+    expect(readStoredViewAdjust(box)).toEqual({ preset: "sky", rollDeg: -9, mirror: true });
     box.setItem(VIEW_STORAGE_KEY, "{");
     expect(readStoredViewAdjust(box)).toEqual(DEFAULT_VIEW_ADJUST);
   });
