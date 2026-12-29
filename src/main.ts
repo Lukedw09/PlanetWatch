@@ -43,7 +43,7 @@ import {
   type ViewPreset,
 } from "./orient";
 import { observerZone, readStoredLocation, selectLocation, writeStoredLocation } from "./place";
-import { clampPlayOffset, formatOffset, scrubHoursFor } from "./playback";
+import { clampPlayOffset, deviceTimeZone, formatScrubStatus, scrubHoursFor } from "./playback";
 import { PlanetStage } from "./scene";
 import { mountSkyFinder } from "./skyFinderView";
 import { fetchWeather, formatTemps, weatherName, weatherSvg, type Weather } from "./weather";
@@ -148,7 +148,14 @@ function syncChrome(): void {
   live.classList.toggle("on", on);
   live.classList.toggle("ff", state.playing);
   live.textContent = on ? "Live" : state.playing ? (state.reverse ? "Reverse" : "Play") : "Set";
-  $("#offset-label").textContent = formatOffset(state.offsetMs);
+  const includeZone = window.innerWidth > 429;
+  $("#offset-label").textContent = formatScrubStatus(
+    state.offsetMs,
+    simDate(),
+    new Date(),
+    deviceTimeZone(),
+    includeZone,
+  );
   $<HTMLButtonElement>("#play").setAttribute("aria-pressed", String(state.playing));
   $<HTMLButtonElement>("#reverse").setAttribute("aria-pressed", String(state.reverse));
   $("#loc-label").textContent = state.location.name;
@@ -1010,6 +1017,7 @@ function wire(): void {
   window.addEventListener("resize", () => {
     layoutKey = "";
     if (detail) applyLayout(detail);
+    syncChrome();
     refreshDetail(true);
     repositionExplain();
   });

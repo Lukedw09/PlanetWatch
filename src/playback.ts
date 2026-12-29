@@ -34,3 +34,59 @@ export function formatOffset(ms: number): string {
   if (hours > 0) return `${sign}${hours}h ${mins}m`;
   return `${sign}${mins}m`;
 }
+
+/** Browser or device timezone, falling back to UTC when Intl cannot resolve one. */
+export function deviceTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!zone) return "UTC";
+    new Intl.DateTimeFormat("en-US", { timeZone: zone }).format(0);
+    return zone;
+  } catch {
+    return "UTC";
+  }
+}
+
+function zonedYear(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" }).format(date);
+}
+
+/** Compact local stamp matching PlanetWatch's en-US weekday and clock style. */
+export function formatScrubWhen(
+  date: Date,
+  now: Date,
+  timeZone: string,
+  includeZone = true,
+): string {
+  const zone = (() => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone }).format(0);
+      return timeZone;
+    } catch {
+      return "UTC";
+    }
+  })();
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: zonedYear(date, zone) === zonedYear(now, zone) ? undefined : "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: includeZone ? "short" : undefined,
+  }).format(date);
+}
+
+/** Offset label: `now` while live, otherwise `+1d 0h · Wed, Dec 30, 1:56 PM PST`. */
+export function formatScrubStatus(
+  offsetMs: number,
+  when: Date,
+  now: Date,
+  timeZone: string,
+  includeZone = true,
+): string {
+  const offset = formatOffset(offsetMs);
+  if (offset === "now") return "now";
+  return `${offset} · ${formatScrubWhen(when, now, timeZone, includeZone)}`;
+}
