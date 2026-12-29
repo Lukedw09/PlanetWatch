@@ -15,11 +15,31 @@ import {
 /** Same outer radius the Saturn ring mesh uses in the 3D stage. */
 export const SATURN_RING_OUTER = 2.34;
 
-export type ViewPreset = "sky" | "north" | "sct" | "mirror";
+export type ViewPreset = "sky" | "north";
+
+/** Older saved presets that now map onto Sky plus roll or mirror. */
+type LegacyViewPreset = "sct" | "mirror";
 
 export const VIEW_STORAGE_KEY = "planetwatch.view";
 
 export const DEFAULT_VIEW: ViewPreset = "sky";
+
+export const DEFAULT_ROLL_DEG = 0;
+export const ROLL_MIN_DEG = -180;
+export const ROLL_MAX_DEG = 180;
+
+/** Preset plus the extra camera roll and left-right mirror layered on top of it. */
+export interface ViewAdjust {
+  preset: ViewPreset;
+  rollDeg: number;
+  mirror: boolean;
+}
+
+export const DEFAULT_VIEW_ADJUST: ViewAdjust = {
+  preset: DEFAULT_VIEW,
+  rollDeg: DEFAULT_ROLL_DEG,
+  mirror: false,
+};
 
 export const VIEW_PRESETS: readonly {
   id: ViewPreset;
@@ -27,8 +47,6 @@ export const VIEW_PRESETS: readonly {
 }[] = [
   { id: "sky", label: "Sky (Zenith up)" },
   { id: "north", label: "Celestial North Up" },
-  { id: "sct", label: "SCT camera (180°)" },
-  { id: "mirror", label: "SCT + diagonal (mirror)" },
 ];
 
 /** Closed View pill label. The active preset stays in the open menu and aria-label. */
@@ -37,7 +55,11 @@ export const VIEW_PILL = "View";
 const CELESTIAL_NORTH: Vec3 = { x: 0, y: 0, z: 1 };
 
 export function isViewPreset(value: unknown): value is ViewPreset {
-  return value === "sky" || value === "north" || value === "sct" || value === "mirror";
+  return value === "sky" || value === "north";
+}
+
+function isLegacyViewPreset(value: unknown): value is LegacyViewPreset {
+  return value === "sct" || value === "mirror";
 }
 
 export function viewPill(): string {
@@ -49,23 +71,105 @@ export function viewOrientationLabel(preset: ViewPreset): string {
   return `View orientation: ${label}`;
 }
 
-export function readStoredView(storage: Pick<Storage, "getItem"> | null): ViewPreset {
-  if (!storage) return DEFAULT_VIEW;
+export function viewAdjustLabel(view: ViewAdjust): string {
+  const base = viewOrientationLabel(view.preset);
+  const bits: string[] = [];
+  if (view.rollDeg !== 0) bits.push(`roll ${formatRollDeg(view.rollDeg)}`);
+  if (view.mirror) bits.push("mirrored");
+  return bits.length ? `${base}, ${bits.join(", ")}` : base;
+}
+
+/** Clamp and snap a roll angle onto the −180°…+180° slider, wrapping past the ends. */
+export function wrapRollDeg(deg: number): number {
+  if (!Number.isFinite(deg)) return DEFAULT_ROLL_DEG;
+  let x = Math.round(deg);
+  while (x > ROLL_MAX_DEG) x -= 360;
+  while (x < ROLL_MIN_DEG) x += 360;
+  return x;
+}
+
+export function formatRollDeg(deg: number): string {
+  const roll = wrapRollDeg(deg);
+  if (roll === 0) return "0°";
+  return roll > 0 ? `+${roll}°` : `${roll}°`;
+}
+
+/** Opposite roll, used by the one-tap 180° flip. +180° and −180° are the same pose. */
+export function flipRollDeg(deg: number): number {
+  const rolled = wrapRollDeg(wrapRollDeg(deg) + 180);
+  return rolled === -180 ? 180 : rolled;
+}
+
+/** Selecting a reference frame restores that frame with no extra roll or mirror. */
+export function viewFromPreset(preset: ViewPreset): ViewAdjust {
+  return { preset, rollDeg: DEFAULT_ROLL_DEG, mirror: false };
+}
+
+/** Reset keeps the current reference frame and clears roll and mirror. */
+export function resetViewAdjust(view: ViewAdjust): ViewAdjust {
+  return { preset: view.preset, rollDeg: DEFAULT_ROLL_DEG, mirror: false };
+}
+
+function migrateLegacyPreset(preset: LegacyViewPreset, rollDeg: number, mirror: boolean | undefined): ViewAdjust {
+  if (preset === "sct") {
+    return {
+      preset: "sky",
+      rollDeg: wrapRollDeg(rollDeg + 180),
+      mirror: mirror ?? false,
+    };
+  }
+  return {
+    preset: "sky",
+    rollDeg,
+    mirror: mirror ?? true,
+  };
+}
+
+export function normalizeViewAdjust(value: unknown): ViewAdjust {
+  if (value === "sct" || value === "mirror") {
+    return migrateLegacyPreset(value, DEFAULT_ROLL_DEG, undefined);
+  }
+  if (isViewPreset(value)) return viewFromPreset(value);
+  if (!value || typeof value !== "object") return { ...DEFAULT_VIEW_ADJUST };
+  const row = value as { preset?: unknown; rollDeg?: unknown; mirror?: unknown };
+  const rollDeg = typeof row.rollDeg === "number" ? wrapRollDeg(row.rollDeg) : DEFAULT_ROLL_DEG;
+  const mirror = typeof row.mirror === "boolean" ? row.mirror : undefined;
+  if (isLegacyViewPreset(row.preset)) return migrateLegacyPreset(row.preset, rollDeg, mirror);
+  const preset = isViewPreset(row.preset) ? row.preset : DEFAULT_VIEW;
+  return { preset, rollDeg, mirror: mirror ?? false };
+}
+
+export function readStoredViewAdjust(storage: Pick<Storage, "getItem"> | null): ViewAdjust {
+  if (!storage) return { ...DEFAULT_VIEW_ADJUST };
   try {
     const raw = storage.getItem(VIEW_STORAGE_KEY);
-    return isViewPreset(raw) ? raw : DEFAULT_VIEW;
+    if (raw == null || raw === "") return { ...DEFAULT_VIEW_ADJUST };
+    if (isViewPreset(raw) || isLegacyViewPreset(raw)) return normalizeViewAdjust(raw);
+    try {
+      return normalizeViewAdjust(JSON.parse(raw) as unknown);
+    } catch {
+      return { ...DEFAULT_VIEW_ADJUST };
+    }
   } catch {
-    return DEFAULT_VIEW;
+    return { ...DEFAULT_VIEW_ADJUST };
   }
 }
 
-export function writeStoredView(storage: Pick<Storage, "setItem">, preset: ViewPreset): boolean {
+export function readStoredView(storage: Pick<Storage, "getItem"> | null): ViewPreset {
+  return readStoredViewAdjust(storage).preset;
+}
+
+export function writeStoredViewAdjust(storage: Pick<Storage, "setItem">, view: ViewAdjust): boolean {
   try {
-    storage.setItem(VIEW_STORAGE_KEY, preset);
+    storage.setItem(VIEW_STORAGE_KEY, JSON.stringify(normalizeViewAdjust(view)));
     return true;
   } catch {
     return false;
   }
+}
+
+export function writeStoredView(storage: Pick<Storage, "setItem">, preset: ViewPreset): boolean {
+  return writeStoredViewAdjust(storage, viewFromPreset(preset));
 }
 
 /** Hour angle in (−12, 12], negative before transit. astronomy-engine returns [0, 24). */
@@ -127,11 +231,7 @@ export function skyPositionAngle(dir: Vec3, toEarth: Vec3): number {
   return Math.atan2(dot(point, east), dot(point, cel));
 }
 
-export function viewMirror(preset: ViewPreset): boolean {
-  return preset === "mirror";
-}
-
-/** World-space camera up for a preset, already projected onto the sky plane. */
+/** World-space camera up for a reference frame, already projected onto the sky plane. */
 export function cameraUp(
   preset: ViewPreset,
   toEarth: Vec3,
@@ -144,9 +244,37 @@ export function cameraUp(
     }
     return projectOnSky(CELESTIAL_NORTH, toEarth);
   }
-  const zenithUp = projectOnSky(zenith, toEarth);
-  if (preset === "sct") return scale(zenithUp, -1);
-  return zenithUp;
+  return projectOnSky(zenith, toEarth);
+}
+
+/** Rotate `v` around `axis` by `rad` radians, right-hand rule. */
+export function rotateAroundAxis(v: Vec3, axis: Vec3, rad: number): Vec3 {
+  const k = norm(axis);
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const kv = cross(k, v);
+  const kd = dot(k, v);
+  return {
+    x: v.x * c + kv.x * s + k.x * kd * (1 - c),
+    y: v.y * c + kv.y * s + k.y * kd * (1 - c),
+    z: v.z * c + kv.z * s + k.z * kd * (1 - c),
+  };
+}
+
+/**
+ * Camera up after the preset, then the extra roll.
+ * Positive roll turns the up vector around the Earth-facing axis.
+ */
+export function viewCameraUp(
+  view: ViewAdjust,
+  toEarth: Vec3,
+  zenith: Vec3,
+  planetNorth: Vec3,
+): Vec3 {
+  const base = cameraUp(view.preset, toEarth, zenith, planetNorth);
+  const roll = wrapRollDeg(view.rollDeg);
+  if (roll === 0) return base;
+  return rotateAroundAxis(base, toEarth, (roll * Math.PI) / 180);
 }
 
 /** Angle of the planet pole from screen-up toward screen-east, after the view roll. */

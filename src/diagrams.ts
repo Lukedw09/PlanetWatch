@@ -25,6 +25,7 @@ import {
   type Vec3,
 } from "./ephemeris";
 import { drawPlanetIcon } from "./icons";
+import { screenPoleAngle } from "./orient";
 import { terminatorShade, terminatorSoftness } from "./shade";
 
 function resize(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
@@ -445,14 +446,19 @@ function sampleMap(data: ImageData, lonDeg: number, latDeg: number): [number, nu
 let globeCanvas: HTMLCanvasElement | null = null;
 let globePixels: ImageData | null = null;
 
-function paintGlobe(ctx: CanvasRenderingContext2D, r: number, snap: PlanetSnapshot): void {
-  const pa = poleAngle(snap.north, snap.toEarth);
+function paintGlobe(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  snap: PlanetSnapshot,
+  pa = poleAngle(snap.north, snap.toEarth),
+  sunAngle = snap.sunAngle,
+): void {
   const subLat = (snap.subLatDeg * Math.PI) / 180;
   const sl = Math.sin(subLat);
   const cl = Math.cos(subLat);
   const phi = (snap.phaseAngleDeg * Math.PI) / 180;
-  const sunX = -Math.sin(snap.sunAngle);
-  const sunY = -Math.cos(snap.sunAngle);
+  const sunX = -Math.sin(sunAngle);
+  const sunY = -Math.cos(sunAngle);
   const rot = Math.atan2(sunY, sunX);
   const rc = Math.cos(-rot);
   const rs = Math.sin(-rot);
@@ -579,14 +585,19 @@ function centralMeridianEquator(pole: Vec3, toEarth: Vec3): Vec3 {
   return norm(eq);
 }
 
-export function diskOverlay(north: Vec3, toEarth: Vec3, toSun: Vec3): {
+export function diskOverlay(
+  north: Vec3,
+  toEarth: Vec3,
+  toSun: Vec3,
+  up: Vec3 = CELESTIAL_NORTH,
+): {
   pole: { x: number; y: number };
   equator: ScreenPoint[];
   meridian: ScreenPoint[];
   subSolar: ScreenPoint;
 } {
-  // Celestial north, not the planet pole: screen-up stays aligned with the compass crosshair.
-  const axes = skyAxes(CELESTIAL_NORTH, toEarth);
+  // `up` is screen-up: celestial north by default, or the live View camera-up.
+  const axes = skyAxes(up, toEarth);
   const pole = norm(north);
   const earth = norm(toEarth);
   let ref = cross(pole, earth);
@@ -608,8 +619,9 @@ export function diskOverlay(north: Vec3, toEarth: Vec3, toSun: Vec3): {
     const p = add(scale(eq, Math.cos(lat)), scale(pole, Math.sin(lat)));
     meridian.push(projectCelestial(p, axes));
   }
+  const polePa = screenPoleAngle(north, toEarth, up);
   return {
-    pole: poleScreen(poleAngle(north, toEarth)),
+    pole: poleScreen(polePa),
     equator,
     meridian,
     subSolar: projectCelestial(norm(toSun), axes),
@@ -843,6 +855,11 @@ function drawSubSolar(ctx: CanvasRenderingContext2D, globe: number, sun: ScreenP
   ctx.restore();
 }
 
+export interface CompassView {
+  up: Vec3;
+  mirror: boolean;
+}
+
 function paintCompass(
   ctx: CanvasRenderingContext2D,
   snap: PlanetSnapshot,
@@ -850,15 +867,19 @@ function paintCompass(
   cy: number,
   half: number,
   maxRadius: number,
+  view?: CompassView,
 ): void {
   const m = compassMetrics(half);
-  const pa = poleAngle(snap.north, snap.toEarth);
-  const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun);
+  const up = view?.up ?? CELESTIAL_NORTH;
+  const pa = screenPoleAngle(snap.north, snap.toEarth, up);
+  const sunAngle = screenPoleAngle(snap.toSun, snap.toEarth, up);
+  const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun, up);
   ctx.save();
   ctx.translate(cx, cy);
+  if (view?.mirror) ctx.scale(-1, 1);
   drawBezel(ctx, m);
   if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "back");
-  paintGlobe(ctx, m.globe, snap);
+  paintGlobe(ctx, m.globe, snap, pa, sunAngle);
   if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "front");
   drawDiskGuides(ctx, m.globe, overlay.equator, overlay.meridian);
   const north = poleScreen(pa);
@@ -887,12 +908,12 @@ function blockerClearance(cx: number, cy: number, rect: DOMRect): number {
 }
 
 /** How far the canvas may grow past the dial so Saturn's ring tips stay on screen. */
-function saturnBleed(host: HTMLElement, snap: PlanetSnapshot, half: number): number {
+function saturnBleed(host: HTMLElement, snap: PlanetSnapshot, half: number, up: Vec3 = CELESTIAL_NORTH): number {
   const rect = host.getBoundingClientRect();
   const cx = rect.left + rect.width / 2;
   const cy = rect.top + rect.height / 2;
   const margin = 8;
-  const pa = poleAngle(snap.north, snap.toEarth);
+  const pa = screenPoleAngle(snap.north, snap.toEarth, up);
   const metrics = compassMetrics(half);
   const want = metrics.globe * SATURN_RING_RATIO;
   // Horizontal room is the screen, which does not scroll sideways.
@@ -995,7 +1016,12 @@ export function drawMoonBar(canvas: HTMLCanvasElement, snap: PlanetSnapshot): vo
  * `compass` fills the canvas with the dial, anchored by its box.
  * `stacked` keeps the moon strip inside the canvas for the narrow layout.
  */
-export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: "compass" | "stacked" = "compass"): void {
+export function drawDial(
+  canvas: HTMLCanvasElement,
+  snap: PlanetSnapshot,
+  mode: "compass" | "stacked" = "compass",
+  view?: CompassView,
+): void {
   const host = canvas.parentElement;
   if (!host || host.clientWidth < 2 || host.clientHeight < 2) return;
   if (mode !== "compass") {
@@ -1012,13 +1038,13 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: 
     const top = moons ? 64 : 4;
     const half = Math.max(36, Math.min(w, (h - top) / 2) - 2);
     const maxRadius = Math.min(w / 2 - 2, h - (top + half) - 2, top + half - (moons ? 58 : 2));
-    paintCompass(ctx, snap, w / 2, top + half, half, Math.max(half, maxRadius));
+    paintCompass(ctx, snap, w / 2, top + half, half, Math.max(half, maxRadius), view);
     if (moons) paintMoonBar(ctx, w, 56, snap);
     return;
   }
   const side = Math.min(host.clientWidth, host.clientHeight);
   const half = side / 2;
-  const bleed = snap.id === "saturn" ? saturnBleed(host, snap, half) : 0;
+  const bleed = snap.id === "saturn" ? saturnBleed(host, snap, half, view?.up) : 0;
   const size = side + bleed * 2;
   const next = `${size}px`;
   if (canvas.style.width !== next || canvas.style.height !== next) {
@@ -1027,7 +1053,7 @@ export function drawDial(canvas: HTMLCanvasElement, snap: PlanetSnapshot, mode: 
   }
   const ctx = resize(canvas);
   if (!ctx) return;
-  paintCompass(ctx, snap, size / 2, size / 2, half, size / 2 - 1.5);
+  paintCompass(ctx, snap, size / 2, size / 2, half, size / 2 - 1.5, view);
 }
 
 /** End labels stay inside the track so the Earth marker and the right edge do not cover them. */
@@ -1035,6 +1061,18 @@ export function distanceTickAlign(fraction: number): "start" | "mid" | "end" {
   if (fraction <= 0) return "start";
   if (fraction >= 1) return "end";
   return "mid";
+}
+
+/** Percent of this planet's farthest Earth distance, rounded and clamped to 0–100. */
+export function maxDistancePct(distanceAu: number, maxAu: number): number {
+  if (!(maxAu > 0) || !Number.isFinite(distanceAu) || !Number.isFinite(maxAu)) return 0;
+  return Math.min(100, Math.max(0, Math.round((distanceAu / maxAu) * 100)));
+}
+
+export function distanceCaption(distanceAu: number, distanceKm: number, maxAu: number): string {
+  const million = distanceKm / 1e6;
+  const km = `${million >= 100 ? million.toFixed(0) : million.toFixed(1)} million km`;
+  return `${distanceAu.toFixed(2)} AU · ${km} · ${maxDistancePct(distanceAu, maxAu)}% of max distance`;
 }
 
 export function updateDistance(snap: PlanetSnapshot): void {
@@ -1046,11 +1084,10 @@ export function updateDistance(snap: PlanetSnapshot): void {
   const span = snap.maxAu - snap.minAu || 1;
   const t = Math.min(1, Math.max(0, (snap.distanceAu - snap.minAu) / span));
   marker.style.left = `${t * 100}%`;
-  const million = snap.distanceKm / 1e6;
-  caption.textContent = `${snap.distanceAu.toFixed(2)} AU · ${million >= 100 ? million.toFixed(0) : million.toFixed(1)} million km`;
+  caption.textContent = distanceCaption(snap.distanceAu, snap.distanceKm, snap.maxAu);
   root.setAttribute(
     "aria-label",
-    `Earth to ${snap.name}, ${snap.distanceAu.toFixed(2)} astronomical units, between ${snap.minAu} and ${snap.maxAu}`,
+    `Earth to ${snap.name}, ${snap.distanceAu.toFixed(2)} astronomical units, ${maxDistancePct(snap.distanceAu, snap.maxAu)}% of max distance, between ${snap.minAu} and ${snap.maxAu}`,
   );
   const key = `${snap.id}:${snap.minAu}:${snap.maxAu}`;
   if (ticks.dataset.key !== key) {

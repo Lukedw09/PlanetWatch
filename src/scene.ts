@@ -12,14 +12,13 @@ import {
 } from "./ephemeris";
 import {
   SATURN_RING_OUTER,
-  cameraUp,
   moonLabelPads,
   moonLabelX,
   saturnFitBodyPx,
   screenPoleAngle,
-  viewMirror,
+  viewCameraUp,
   zenithDirection,
-  type ViewPreset,
+  type ViewAdjust,
 } from "./orient";
 import {
   moonGeometry,
@@ -501,7 +500,7 @@ export class PlanetStage {
     cssW: number,
     cssH: number,
     mode: "desktop" | "mobile",
-    viewPreset: ViewPreset = "sky",
+    viewAdjust: ViewAdjust = { preset: "sky", rollDeg: 0, mirror: false },
     observer?: Observer,
   ): void {
     if (cssW < 2 || cssH < 2) return;
@@ -514,7 +513,7 @@ export class PlanetStage {
     const framePx = mode === "mobile" ? cssH : Math.min(cssW, cssH);
     let bodyPx = framePx * (mode === "mobile" ? 0.38 : 0.22) * angScale;
     const zenith = observer ? zenithDirection(snap.date, observer) : { x: 0, y: 0, z: 1 };
-    const up = cameraUp(viewPreset, snap.toEarth, zenith, snap.north);
+    const up = viewCameraUp(viewAdjust, snap.toEarth, zenith, snap.north);
     if (snap.id === "saturn") {
       const pa = screenPoleAngle(snap.north, snap.toEarth, up);
       bodyPx = saturnFitBodyPx(bodyPx, cssW, cssH, mode, pa, snap.subLatDeg);
@@ -591,7 +590,7 @@ export class PlanetStage {
       if (rho > 1.35) {
         const projected = world.clone().project(this.camera);
         if (projected.z < 1) {
-          const mirror = viewMirror(viewPreset);
+          const mirror = viewAdjust.mirror;
           const lx = moonLabelX((projected.x * 0.5 + 0.5) * cssW, cssW, mirror);
           const ly = (-projected.y * 0.5 + 0.5) * cssH;
           const { leftPad, rightPad } = moonLabelPads(mode, mirror);
@@ -608,7 +607,7 @@ export class PlanetStage {
     for (let i = snap.moons.length; i < this.shadowRoot.children.length; i++) {
       this.shadowRoot.children[i]!.visible = false;
     }
-    this.renderer.domElement.classList.toggle("mirror-x", viewMirror(viewPreset));
+    this.renderer.domElement.classList.toggle("mirror-x", viewAdjust.mirror);
     this.renderer.render(this.scene, this.camera);
   }
 }
