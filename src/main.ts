@@ -25,11 +25,19 @@ import { drawPlanetIcon, setLiveFavicon } from "./icons";
 import { leftColumnLayout, type Box } from "./layout";
 import { mountLocationPicker } from "./location-picker";
 import {
+  flipRollDeg,
+  formatRollDeg,
   isViewPreset,
-  readStoredView,
-  viewOrientationLabel,
+  readStoredViewAdjust,
+  viewAdjustLabel,
+  screenPoleAngle,
+  viewCameraUp,
+  viewFromPreset,
   viewPill,
-  writeStoredView,
+  wrapRollDeg,
+  writeStoredViewAdjust,
+  zenithDirection,
+  type ViewAdjust,
   type ViewPreset,
 } from "./orient";
 import { observerZone, readStoredLocation, selectLocation, writeStoredLocation } from "./place";
@@ -47,7 +55,7 @@ function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 }
 
 const initialLocation = readStoredLocation(deviceStorage());
-const initialView = readStoredView(deviceStorage());
+const initialView = readStoredViewAdjust(deviceStorage());
 const state = {
   planet: "jupiter" as PlanetId,
   offsetMs: 0,
@@ -145,17 +153,31 @@ function syncChrome(): void {
   syncViewChrome();
 }
 
+function persistView(): void {
+  const box = deviceStorage();
+  if (box) writeStoredViewAdjust(box, state.view);
+}
+
 function syncViewChrome(): void {
   const btn = document.querySelector<HTMLButtonElement>("#view-btn");
   if (btn) {
     btn.textContent = viewPill();
-    const orientation = viewOrientationLabel(state.view);
+    const orientation = viewAdjustLabel(state.view);
     btn.setAttribute("aria-label", orientation);
     btn.title = orientation;
   }
   document.querySelectorAll<HTMLButtonElement>("#view-menu [data-view]").forEach((item) => {
-    item.setAttribute("aria-checked", String(item.dataset.view === state.view));
+    item.setAttribute("aria-checked", String(item.dataset.view === state.view.preset));
   });
+  const roll = wrapRollDeg(state.view.rollDeg);
+  const slider = document.querySelector<HTMLInputElement>("#view-roll");
+  if (slider && slider.value !== String(roll)) slider.value = String(roll);
+  slider?.setAttribute("aria-valuenow", String(roll));
+  const readout = document.querySelector<HTMLElement>("#view-roll-readout");
+  if (readout) readout.textContent = formatRollDeg(roll);
+  const reset = document.querySelector<HTMLButtonElement>("#view-roll-reset");
+  if (reset) reset.disabled = roll === 0;
+  document.querySelector<HTMLButtonElement>("#view-mirror")?.setAttribute("aria-pressed", String(state.view.mirror));
 }
 
 function openViewMenu(): void {
@@ -220,12 +242,35 @@ function closeSignificantEvents(restoreFocus = true): void {
   if (restoreFocus) btn?.focus();
 }
 
-function setView(preset: ViewPreset): void {
-  state.view = preset;
-  const box = deviceStorage();
-  if (box) writeStoredView(box, preset);
+function setView(next: ViewAdjust, closeMenu = false): void {
+  state.view = {
+    preset: next.preset,
+    rollDeg: wrapRollDeg(next.rollDeg),
+    mirror: next.mirror,
+  };
+  persistView();
   syncViewChrome();
-  closeViewMenu();
+  if (closeMenu) closeViewMenu();
+}
+
+function setViewPreset(preset: ViewPreset): void {
+  setView(viewFromPreset(preset), true);
+}
+
+function setViewRoll(rollDeg: number): void {
+  setView({ ...state.view, rollDeg });
+}
+
+function setViewMirror(mirror: boolean): void {
+  setView({ ...state.view, mirror });
+}
+
+function liveCompassView(snap: PlanetSnapshot): { up: { x: number; y: number; z: number }; mirror: boolean } {
+  const zenith = zenithDirection(snap.date, observer());
+  return {
+    up: viewCameraUp(state.view, snap.toEarth, zenith, snap.north),
+    mirror: state.view.mirror,
+  };
 }
 
 function buildMenu(): void {
@@ -485,9 +530,10 @@ let layoutKey = "";
 function applyLayout(snap: PlanetSnapshot): void {
   const mobile = layoutMode() === "mobile";
   document.body.dataset.moons = snap.moons.length > 0 ? "true" : "false";
+  const compass = liveCompassView(snap);
   const ringKey =
     snap.id === "saturn"
-      ? `${Math.round(snap.subLatDeg)}:${Math.round((poleAngle(snap.north, snap.toEarth) * 180) / Math.PI)}`
+      ? `${Math.round(snap.subLatDeg)}:${Math.round((screenPoleAngle(snap.north, snap.toEarth, compass.up) * 180) / Math.PI)}:${state.view.rollDeg}:${state.view.mirror ? 1 : 0}:${state.view.preset}`
       : "";
   const key = `${window.innerWidth}x${window.innerHeight}:${mobile}:${snap.moons.length > 0}:${hasEvent(snap)}:${ringKey}`;
   if (key === layoutKey) return;
@@ -516,7 +562,7 @@ function applyLayout(snap: PlanetSnapshot): void {
           plan.dial,
           { left: 8, top: above, right: plan.controls.x - 8, bottom: window.innerHeight - 8 },
           snap.subLatDeg,
-          poleAngle(snap.north, snap.toEarth),
+          screenPoleAngle(snap.north, snap.toEarth, compass.up),
         ).box
       : plan.dial;
   place($("#dial"), dial, plan.column);
@@ -530,7 +576,7 @@ function paintLive(snap: PlanetSnapshot): void {
   const dial = $<HTMLCanvasElement>("#dial-2d");
   const moons = $<HTMLCanvasElement>("#moons-canvas");
   if (orbit.clientWidth > 0) drawOrbit(orbit, snap, state.location, { caption: mobile });
-  if (dial.clientWidth > 0) drawDial(dial, snap, "compass");
+  if (dial.clientWidth > 0) drawDial(dial, snap, "compass", liveCompassView(snap));
   if (moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap);
   const copy = eventCopy(snap);
   const title = $<HTMLElement>("#event-title");
@@ -820,7 +866,23 @@ function wire(): void {
   document.querySelector("#view-menu")?.addEventListener("click", (event) => {
     const item = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-view]");
     if (!item?.dataset.view || !isViewPreset(item.dataset.view)) return;
-    setView(item.dataset.view);
+    setViewPreset(item.dataset.view);
+  });
+  document.querySelector("#view-roll")?.addEventListener("input", (event) => {
+    const slider = event.target as HTMLInputElement;
+    setViewRoll(Number(slider.value));
+  });
+  document.querySelector("#view-roll-reset")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setViewRoll(0);
+  });
+  document.querySelector("#view-roll-flip")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setViewRoll(flipRollDeg(state.view.rollDeg));
+  });
+  document.querySelector("#view-mirror")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setViewMirror(!state.view.mirror);
   });
   document.addEventListener("mousedown", (event) => {
     const target = event.target as HTMLElement;

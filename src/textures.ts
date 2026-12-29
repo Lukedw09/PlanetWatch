@@ -174,7 +174,7 @@ function craters(canvas: HTMLCanvasElement): void {
 
 const cache = new Map<PlanetId, HTMLCanvasElement>();
 
-/** Equirectangular map. Jupiter's Great Red Spot is painted at longitude 180°, latitude 22°S. */
+/** Equirectangular map. Jupiter's Great Red Spot is painted at longitude 134°, latitude 22°S. */
 export function planetTexture(id: PlanetId): HTMLCanvasElement {
   const hit = cache.get(id);
   if (hit) return hit;

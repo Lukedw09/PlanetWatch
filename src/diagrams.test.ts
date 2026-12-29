@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LOCATION, makeObserver, planetSnapshot } from "./ephemeris";
 import { diskOverlay, poleAngle, poleScreen } from "./diagrams";
+import { cameraUp, screenPoleAngle, viewCameraUp, zenithDirection } from "./orient";
 
 const LA = makeObserver(DEFAULT_LOCATION);
 const WHEN = new Date("2026-12-22T12:00:00Z");
@@ -60,6 +61,21 @@ describe("celestial compass overlays", () => {
       const lit = overlay.subSolar.x * sunX + overlay.subSolar.y * sunY;
       expect(lit).toBeGreaterThan(0.2);
     }
+  });
+
+  it("rolls the compass overlay with the same camera-up as the globe", () => {
+    const snap = planetSnapshot("jupiter", WHEN, LA);
+    const zenith = zenithDirection(WHEN, LA);
+    const up = viewCameraUp({ preset: "sky", rollDeg: 90, mirror: false }, snap.toEarth, zenith, snap.north);
+    const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun, up);
+    const globePa = screenPoleAngle(snap.north, snap.toEarth, up);
+    const pole = poleScreen(globePa);
+    expect(overlay.pole.x).toBeCloseTo(pole.x, 6);
+    expect(overlay.pole.y).toBeCloseTo(pole.y, 6);
+    const skyUp = cameraUp("sky", snap.toEarth, zenith, snap.north);
+    const celestial = diskOverlay(snap.north, snap.toEarth, snap.toSun);
+    const rolled = diskOverlay(snap.north, snap.toEarth, snap.toSun, skyUp);
+    expect(Math.hypot(rolled.pole.x - celestial.pole.x, rolled.pole.y - celestial.pole.y)).toBeGreaterThan(0.01);
   });
 
   it("keeps a pole-on fallback meridian defined when the pole faces Earth", () => {

@@ -157,7 +157,7 @@ export interface PlanetSnapshot extends QuickLook {
   toSun: Vec3;
   /**
    * Texture longitude that faces Earth.
-   * Jupiter textures are painted in System II with the Great Red Spot at 180°.
+   * Jupiter textures are painted in System II with the Great Red Spot at texture longitude 134°.
    */
   subLonDeg: number;
   grsLon: number | null;

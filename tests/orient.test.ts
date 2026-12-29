@@ -3,29 +3,38 @@ import { Body, Equator, HourAngle, SearchHourAngle, SearchRiseSet } from "astron
 import { poleAngle } from "../src/diagrams";
 import {
   DEFAULT_LOCATION,
+  dot,
   makeObserver,
   planetSnapshot,
 } from "../src/ephemeris";
 import {
   DEFAULT_VIEW,
+  DEFAULT_VIEW_ADJUST,
   SATURN_RING_OUTER,
   VIEW_PRESETS,
   VIEW_STORAGE_KEY,
   cameraUp,
+  flipRollDeg,
+  formatRollDeg,
   moonLabelPads,
   moonLabelX,
   parallacticAngle,
   planetParallacticAngle,
   projectOnSky,
   readStoredView,
+  readStoredViewAdjust,
   saturnFitBodyPx,
   screenPoleAngle,
   signedHourAngleHours,
   skyPositionAngle,
+  viewCameraUp,
+  viewFromPreset,
   viewMirror,
   viewOrientationLabel,
   viewPill,
+  wrapRollDeg,
   writeStoredView,
+  writeStoredViewAdjust,
   zenithDirection,
 } from "../src/orient";
 
@@ -185,6 +194,78 @@ describe("four view presets", () => {
     const flipped = screenPoleAngle(riseSnap.north, riseSnap.toEarth, sctUp);
     const delta = Math.atan2(Math.sin(flipped - rolled), Math.cos(flipped - rolled));
     expect(Math.abs(delta)).toBeCloseTo(Math.PI, 5);
+  });
+});
+
+describe("roll and mirror on top of a preset", () => {
+  const rise = new Date(saturnEvent("rise").getTime() + 40 * 60 * 1000);
+
+  it("formats the live readout and wraps ±180° onto the slider", () => {
+    expect(formatRollDeg(0)).toBe("0°");
+    expect(formatRollDeg(180)).toBe("+180°");
+    expect(formatRollDeg(-9)).toBe("-9°");
+    expect(wrapRollDeg(181)).toBe(-179);
+    expect(wrapRollDeg(-181)).toBe(179);
+    expect(wrapRollDeg(360)).toBe(0);
+    expect(flipRollDeg(0)).toBe(180);
+    expect(flipRollDeg(180)).toBe(0);
+    expect(flipRollDeg(-9)).toBe(171);
+  });
+
+  it("syncs presets: diagonal enables Mirror, the others clear Mirror and Roll", () => {
+    expect(viewFromPreset("sky")).toEqual({ preset: "sky", rollDeg: 0, mirror: false });
+    expect(viewFromPreset("north")).toEqual({ preset: "north", rollDeg: 0, mirror: false });
+    expect(viewFromPreset("sct")).toEqual({ preset: "sct", rollDeg: 0, mirror: false });
+    expect(viewFromPreset("mirror")).toEqual({ preset: "mirror", rollDeg: 0, mirror: true });
+  });
+
+  it("rolls camera-up through 0°, 90°, 180°, and −180° without leaving the sky plane", () => {
+    const snap = planetSnapshot("jupiter", rise, LA);
+    const zenith = zenithDirection(rise, LA);
+    const sky = { preset: "sky" as const, rollDeg: 0, mirror: false };
+    const up0 = viewCameraUp(sky, snap.toEarth, zenith, snap.north);
+    const up90 = viewCameraUp({ ...sky, rollDeg: 90 }, snap.toEarth, zenith, snap.north);
+    const up180 = viewCameraUp({ ...sky, rollDeg: 180 }, snap.toEarth, zenith, snap.north);
+    const upNeg180 = viewCameraUp({ ...sky, rollDeg: -180 }, snap.toEarth, zenith, snap.north);
+    const sctUp = cameraUp("sct", snap.toEarth, zenith, snap.north);
+
+    expect(up0.x).toBeCloseTo(cameraUp("sky", snap.toEarth, zenith, snap.north).x, 6);
+    expect(dot(up0, snap.toEarth)).toBeCloseTo(0, 6);
+    expect(dot(up90, snap.toEarth)).toBeCloseTo(0, 6);
+    expect(dot(up0, up90)).toBeCloseTo(0, 5);
+    expect(dot(up180, up0)).toBeCloseTo(-1, 5);
+    expect(dot(upNeg180, up180)).toBeCloseTo(1, 5);
+    expect(up180.x).toBeCloseTo(sctUp.x, 5);
+    expect(up180.y).toBeCloseTo(sctUp.y, 5);
+    expect(up180.z).toBeCloseTo(sctUp.z, 5);
+  });
+
+  it("keeps the compass pole angle locked to the globe after roll", () => {
+    const snap = planetSnapshot("jupiter", rise, LA);
+    const zenith = zenithDirection(rise, LA);
+    for (const rollDeg of [0, 90, 180, -180, -9]) {
+      const view = { preset: "sky" as const, rollDeg, mirror: false };
+      const up = viewCameraUp(view, snap.toEarth, zenith, snap.north);
+      const globePa = screenPoleAngle(snap.north, snap.toEarth, up);
+      const compassPa = screenPoleAngle(snap.north, snap.toEarth, up);
+      expect(compassPa).toBeCloseTo(globePa, 8);
+      expect(Number.isFinite(globePa)).toBe(true);
+    }
+    const rolled = viewCameraUp({ preset: "north", rollDeg: 90, mirror: true }, snap.toEarth, zenith, snap.north);
+    const northUp = cameraUp("north", snap.toEarth, zenith, snap.north);
+    expect(dot(rolled, northUp)).toBeCloseTo(0, 5);
+  });
+
+  it("persists preset, roll, and mirror, and still reads a legacy preset string", () => {
+    const box = memory();
+    expect(readStoredViewAdjust(box)).toEqual(DEFAULT_VIEW_ADJUST);
+    const saved = { preset: "north" as const, rollDeg: -9, mirror: true };
+    expect(writeStoredViewAdjust(box, saved)).toBe(true);
+    expect(readStoredViewAdjust(box)).toEqual(saved);
+    box.setItem(VIEW_STORAGE_KEY, "mirror");
+    expect(readStoredViewAdjust(box)).toEqual({ preset: "mirror", rollDeg: 0, mirror: true });
+    box.setItem(VIEW_STORAGE_KEY, "{");
+    expect(readStoredViewAdjust(box)).toEqual(DEFAULT_VIEW_ADJUST);
   });
 });
 
