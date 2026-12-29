@@ -1,4 +1,11 @@
-import { Body, EclipticLongitude, Equator, HelioDistance, SiderealTime } from "astronomy-engine";
+import {
+  ApsisKind,
+  Body,
+  EclipticLongitude,
+  HourAngle,
+  NextPlanetApsis,
+  SearchPlanetApsis,
+} from "astronomy-engine";
 import {
   AU_KM,
   SATURN_RING_OUTER_KM,
@@ -38,12 +45,6 @@ function resize(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
   return ctx;
 }
 
-function helioXY(body: Body, date: Date): { x: number; y: number } {
-  const lon = (EclipticLongitude(body, date) * Math.PI) / 180;
-  const dist = HelioDistance(body, date);
-  return { x: dist * Math.cos(lon), y: dist * Math.sin(lon) };
-}
-
 /** Screen radii for the orbit diagram. Outer planets keep true angles and park Earth at half the planet's orbit so the Sun and Earth stay apart. */
 export function diagramOrbitRadii(
   kind: "inner" | "outer",
@@ -52,6 +53,235 @@ export function diagramOrbitRadii(
 ): { earth: number; planet: number } {
   if (kind === "outer") return { earth: planetAu * 0.5, planet: planetAu };
   return { earth: earthAu, planet: planetAu };
+}
+
+const EARTH_DISK_PX = 10;
+const HORIZON_CONE_PX = 11;
+const ORBIT_SAMPLES = 180;
+
+const ORBIT_PERIOD_DAYS: Partial<Record<Body, number>> = {
+  [Body.Mercury]: 88,
+  [Body.Venus]: 225,
+  [Body.Earth]: 366,
+  [Body.Mars]: 687,
+  [Body.Jupiter]: 4333,
+  [Body.Saturn]: 10760,
+  [Body.Uranus]: 30687,
+  [Body.Neptune]: 60190,
+};
+
+export interface OrbitShape {
+  /** Semi-major axis in AU. */
+  a: number;
+  e: number;
+  /** Longitude of perihelion, radians, ecliptic of date. */
+  perihelionLonRad: number;
+  perihelionAu: number;
+  aphelionAu: number;
+}
+
+export interface OrbitPoint {
+  x: number;
+  y: number;
+}
+
+export interface OrbitScreenLayout {
+  cx: number;
+  cy: number;
+  scale: number;
+  earth: OrbitPoint;
+  planet: OrbitPoint;
+  observer: OrbitPoint;
+  zenith: OrbitPoint;
+  hourAngleHours: number;
+  earthShape: OrbitShape;
+  planetShape: OrbitShape;
+  earthLonRad: number;
+  planetLonRad: number;
+}
+
+const shapeCache = new Map<Body, { stamp: number; shape: OrbitShape }>();
+
+function eclipticLonRad(body: Body, date: Date): number {
+  return (EclipticLongitude(body, date) * Math.PI) / 180;
+}
+
+/** Heliocentric radius on a Kepler ellipse with the Sun at the focus. */
+export function ellipseRadiusAu(shape: OrbitShape, lonRad: number): number {
+  const e = shape.e;
+  return (shape.a * (1 - e * e)) / (1 + e * Math.cos(lonRad - shape.perihelionLonRad));
+}
+
+export function ellipsePoint(shape: OrbitShape, lonRad: number, aScreen = shape.a): OrbitPoint {
+  const scaled: OrbitShape = { ...shape, a: aScreen };
+  const r = ellipseRadiusAu(scaled, lonRad);
+  return { x: r * Math.cos(lonRad), y: r * Math.sin(lonRad) };
+}
+
+function nearbyApsides(body: Body, date: Date): { peri: ReturnType<typeof SearchPlanetApsis>; apo: ReturnType<typeof SearchPlanetApsis> } {
+  const periodDays = ORBIT_PERIOD_DAYS[body] ?? 366;
+  const start = new Date(date.getTime() - periodDays * 1.05 * 86400000);
+  const first = SearchPlanetApsis(body, start);
+  const second = NextPlanetApsis(body, first);
+  const peri = first.kind === ApsisKind.Pericenter ? first : second;
+  const apo = first.kind === ApsisKind.Apocenter ? first : second;
+  return { peri, apo };
+}
+
+/** Osculating-scale Kepler elements from the surrounding perihelion and aphelion. */
+export function planetOrbitShape(body: Body, date: Date): OrbitShape {
+  const stamp = Math.floor(date.getTime() / 86400000);
+  const cached = shapeCache.get(body);
+  if (cached && cached.stamp === stamp) return cached.shape;
+  const { peri, apo } = nearbyApsides(body, date);
+  const q = peri.dist_au;
+  const Q = apo.dist_au;
+  const shape: OrbitShape = {
+    a: (q + Q) / 2,
+    e: (Q - q) / (Q + q),
+    perihelionLonRad: eclipticLonRad(body, peri.time.date),
+    perihelionAu: q,
+    aphelionAu: Q,
+  };
+  shapeCache.set(body, { stamp, shape });
+  return shape;
+}
+
+/** Apparent solar hour angle in hours: 0 at local noon, 6 near sunset, 12 at midnight, 18 near sunrise. */
+export function solarHourAngleHours(date: Date, loc: Location): number {
+  return HourAngle(Body.Sun, date, makeObserver(loc));
+}
+
+/**
+ * Canvas angle of the observer on Earth's limb after +x is aligned with the Sun.
+ * Earth rotates counter-clockwise from the north ecliptic pole, and canvas +y
+ * points down, so sunset (hour angle 6) sits at canvas angle −π/2.
+ */
+export function observerLimbCanvasAngle(hourAngleHours: number): number {
+  return -(hourAngleHours / 24) * Math.PI * 2;
+}
+
+export function observerLimbLocal(hourAngleHours: number, earthRadius: number): OrbitPoint {
+  const angle = observerLimbCanvasAngle(hourAngleHours);
+  return { x: Math.cos(angle) * earthRadius, y: Math.sin(angle) * earthRadius };
+}
+
+/** Map a Sun-aligned Earth-local canvas offset into diagram screen pixels. */
+export function earthLocalToScreen(
+  earth: OrbitPoint,
+  sunAng: number,
+  local: OrbitPoint,
+): OrbitPoint {
+  const c = Math.cos(sunAng);
+  const s = Math.sin(sunAng);
+  return {
+    x: earth.x + local.x * c + local.y * s,
+    y: earth.y - local.x * s + local.y * c,
+  };
+}
+
+export function eclipticToScreen(point: OrbitPoint, cx: number, cy: number, scale: number): OrbitPoint {
+  return { x: cx + point.x * scale, y: cy - point.y * scale };
+}
+
+function liveEllipsePoint(body: Body, date: Date, aScreen: number): { point: OrbitPoint; lonRad: number; shape: OrbitShape } {
+  const shape = planetOrbitShape(body, date);
+  const lonRad = eclipticLonRad(body, date);
+  return { point: ellipsePoint(shape, lonRad, aScreen), lonRad, shape };
+}
+
+export function orbitDiagramLayout(
+  snap: PlanetSnapshot,
+  loc: Location,
+  width: number,
+  height: number,
+  caption = false,
+): OrbitScreenLayout {
+  const earthShape = planetOrbitShape(Body.Earth, snap.date);
+  const planetBody = profile(snap.id).body;
+  const planetShape = planetOrbitShape(planetBody, snap.date);
+  const radii = diagramOrbitRadii(profile(snap.id).kind, earthShape.a, planetShape.a);
+  const earthLive = liveEllipsePoint(Body.Earth, snap.date, radii.earth);
+  const planetLive = liveEllipsePoint(planetBody, snap.date, radii.planet);
+  const captionH = caption ? 34 : 0;
+  const fit =
+    Math.max(radii.earth * (1 + earthShape.e), radii.planet * (1 + planetShape.e), Math.hypot(earthLive.point.x, earthLive.point.y), Math.hypot(planetLive.point.x, planetLive.point.y)) ||
+    1;
+  const span = Math.max(64, Math.min(width - 12, height - captionH - 8) - 44);
+  const diameter = Math.min(180, span);
+  const scale = diameter / 2 / fit;
+  const cx = width * 0.5;
+  const cy = captionH + (height - captionH) * 0.5;
+  const earth = eclipticToScreen(earthLive.point, cx, cy, scale);
+  const planet = eclipticToScreen(planetLive.point, cx, cy, scale);
+  const earthAng = Math.atan2(earthLive.point.y, earthLive.point.x);
+  const sunAng = earthAng + Math.PI;
+  const hourAngleHours = solarHourAngleHours(snap.date, loc);
+  const observer = earthLocalToScreen(earth, sunAng, observerLimbLocal(hourAngleHours, EARTH_DISK_PX));
+  const zenithLocal = observerLimbLocal(hourAngleHours, 1);
+  const zenithScreen = earthLocalToScreen({ x: 0, y: 0 }, sunAng, zenithLocal);
+  return {
+    cx,
+    cy,
+    scale,
+    earth,
+    planet,
+    observer,
+    zenith: zenithScreen,
+    hourAngleHours,
+    earthShape,
+    planetShape,
+    earthLonRad: earthLive.lonRad,
+    planetLonRad: planetLive.lonRad,
+  };
+}
+
+/** True when the planet sits in the observer's 180° above-horizon half-plane. */
+export function planetAboveHorizonCone(layout: OrbitScreenLayout): boolean {
+  const dx = layout.planet.x - layout.observer.x;
+  const dy = layout.planet.y - layout.observer.y;
+  return dx * layout.zenith.x + dy * layout.zenith.y > 0;
+}
+
+function strokeOrbitEllipse(
+  ctx: CanvasRenderingContext2D,
+  shape: OrbitShape,
+  aScreen: number,
+  cx: number,
+  cy: number,
+  scale: number,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i <= ORBIT_SAMPLES; i++) {
+    const lon = (i / ORBIT_SAMPLES) * Math.PI * 2;
+    const p = eclipticToScreen(ellipsePoint(shape, lon, aScreen), cx, cy, scale);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function drawHorizonCone(ctx: CanvasRenderingContext2D, hourAngleHours: number): void {
+  const limb = observerLimbLocal(hourAngleHours, EARTH_DISK_PX);
+  const zenithAng = observerLimbCanvasAngle(hourAngleHours);
+  const fade = ctx.createRadialGradient(limb.x, limb.y, 0.4, limb.x, limb.y, HORIZON_CONE_PX);
+  fade.addColorStop(0, "rgba(252, 228, 180, 0.42)");
+  fade.addColorStop(0.55, "rgba(252, 228, 180, 0.16)");
+  fade.addColorStop(1, "rgba(252, 228, 180, 0)");
+  ctx.fillStyle = fade;
+  ctx.beginPath();
+  ctx.moveTo(limb.x, limb.y);
+  ctx.arc(limb.x, limb.y, HORIZON_CONE_PX, zenithAng - Math.PI / 2, zenithAng + Math.PI / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(252, 228, 180, 0.28)";
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  ctx.fillStyle = "#fce4b4";
+  ctx.beginPath();
+  ctx.arc(limb.x, limb.y, 1.45, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 export function poleAngle(north: Vec3, toEarth: Vec3): number {
@@ -76,76 +306,54 @@ export function drawOrbit(
   if (!ctx) return;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  const earth = helioXY(Body.Earth, snap.date);
-  const body = profile(snap.id).body;
-  const planet = helioXY(body, snap.date);
-  const earthAu = Math.hypot(earth.x, earth.y);
-  const planetAu = Math.hypot(planet.x, planet.y);
-  const radii = diagramOrbitRadii(profile(snap.id).kind, earthAu, planetAu);
-  const earthAng = Math.atan2(earth.y, earth.x);
-  const planetAng = Math.atan2(planet.y, planet.x);
   const caption = opts?.caption ?? false;
   const captionH = caption ? 34 : 0;
-  const fit = Math.max(radii.earth, radii.planet) || 1;
-  // Medium desktop map: about 180px across, centered, and never larger than the slot.
-  const span = Math.max(64, Math.min(w - 12, h - captionH - 8) - 44);
-  const diameter = Math.min(180, span);
-  const s = diameter / 2 / fit;
-  const cx = w * 0.5;
-  const cy = captionH + (h - captionH) * 0.5;
+  const layout = orbitDiagramLayout(snap, loc, w, h, caption);
+  const radii = diagramOrbitRadii(profile(snap.id).kind, layout.earthShape.a, layout.planetShape.a);
+  const earthAng = layout.earthLonRad;
+  const planetAng = layout.planetLonRad;
+  const earthOrbitR = Math.hypot(layout.earth.x - layout.cx, layout.earth.y - layout.cy) / layout.scale;
+  const planetOrbitR = Math.hypot(layout.planet.x - layout.cx, layout.planet.y - layout.cy) / layout.scale;
   const at = (angle: number, radius: number): [number, number] => [
-    cx + Math.cos(angle) * radius * s,
-    cy - Math.sin(angle) * radius * s,
+    layout.cx + Math.cos(angle) * radius * layout.scale,
+    layout.cy - Math.sin(angle) * radius * layout.scale,
   ];
 
   ctx.strokeStyle = "rgba(204, 204, 168, 0.55)";
   ctx.lineWidth = 1.35;
-  for (const radius of [radii.earth, radii.planet]) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * s, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+  strokeOrbitEllipse(ctx, layout.earthShape, radii.earth, layout.cx, layout.cy, layout.scale);
+  strokeOrbitEllipse(ctx, layout.planetShape, radii.planet, layout.cx, layout.cy, layout.scale);
   ctx.fillStyle = "#f8f090";
   ctx.beginPath();
-  ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+  ctx.arc(layout.cx, layout.cy, 7, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = "#d8d8c8";
   ctx.font = "13px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText("Sun", cx + 12, cy - 14);
+  ctx.fillText("Sun", layout.cx + 12, layout.cy - 14);
 
-  const [ex, ey] = at(earthAng, radii.earth);
   const sunAng = earthAng + Math.PI;
   ctx.save();
-  ctx.translate(ex, ey);
+  ctx.translate(layout.earth.x, layout.earth.y);
   ctx.rotate(-sunAng);
   ctx.fillStyle = "#14243c";
   ctx.beginPath();
-  ctx.arc(0, 0, 10, 0, Math.PI * 2);
+  ctx.arc(0, 0, EARTH_DISK_PX, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = "#7eb6ea";
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.arc(0, 0, 10, -Math.PI / 2, Math.PI / 2);
+  ctx.arc(0, 0, EARTH_DISK_PX, -Math.PI / 2, Math.PI / 2);
   ctx.closePath();
   ctx.fill();
-  const observer = makeObserver(loc);
-  const sunEq = Equator(Body.Sun, snap.date, observer, true, true);
-  const lst = SiderealTime(snap.date) + loc.lon / 15;
-  let ha = lst - sunEq.ra;
-  ha = ((ha % 24) + 24) % 24;
-  const marker = (ha / 24) * Math.PI * 2;
-  ctx.fillStyle = "#fce4b4";
-  ctx.beginPath();
-  ctx.arc(Math.cos(marker) * 10, Math.sin(marker) * 10, 2.6, 0, Math.PI * 2);
-  ctx.fill();
+  drawHorizonCone(ctx, layout.hourAngleHours);
   ctx.restore();
   ctx.font = "13px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const placeName = (text: string, angle: number, orbitRadius: number): void => {
-    const nudge = 18 / s;
+    const nudge = 22 / layout.scale;
     const width = ctx.measureText(text).width;
     let [x, y] = at(angle, orbitRadius + nudge);
     const clipped =
@@ -154,19 +362,18 @@ export function drawOrbit(
     ctx.fillText(text, x, y);
   };
   ctx.fillStyle = "#e4e4e4";
-  placeName("Earth", earthAng, radii.earth);
+  placeName("Earth", earthAng, earthOrbitR);
 
-  const [px, py] = at(planetAng, radii.planet);
   const bodyR = snap.id === "jupiter" || snap.id === "saturn" ? 7.5 : 5.5;
   ctx.fillStyle = profile(snap.id).color;
   ctx.beginPath();
-  ctx.arc(px, py, bodyR, 0, Math.PI * 2);
+  ctx.arc(layout.planet.x, layout.planet.y, bodyR, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = "rgba(255,255,255,0.7)";
   ctx.lineWidth = 1.25;
   ctx.stroke();
   ctx.fillStyle = "#fcfcfc";
-  placeName(snap.name, planetAng, radii.planet);
+  placeName(snap.name, planetAng, planetOrbitR);
 
   const opposition = snap.daysToOpposition != null;
   const note = !caption
