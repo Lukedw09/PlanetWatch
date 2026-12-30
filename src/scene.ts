@@ -368,8 +368,8 @@ export class PlanetStage {
             if (alpha < 0.02 || uOpacity < 0.01) discard;
             float mu = dot(normalize(vLocalPos), normalize(uSunLocal));
             float day = smoothstep(-0.18, 0.22, mu);
-            float shade = mix(0.26, 1.0, day);
-            gl_FragColor = vec4(vec3(0.94, 0.96, 0.99) * shade, alpha * uOpacity * 0.84);
+            float shade = mix(0.52, 1.0, day);
+            gl_FragColor = vec4(vec3(0.94, 0.96, 0.99) * shade, alpha * uOpacity * 0.93);
           }
         `,
       }),

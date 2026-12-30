@@ -268,11 +268,11 @@ body[data-planet="saturn"] #dist-planet {
 
 #readout {
   position: absolute;
-  top: 128px;
+  top: 156px;
   right: 20px;
   bottom: 14px;
   width: 292px;
-  max-height: calc(100dvh - 142px);
+  max-height: calc(100dvh - 170px);
   z-index: 4;
   overflow-x: hidden;
   overflow-y: auto;
@@ -683,7 +683,7 @@ body[data-planet="saturn"] #dist-planet {
 #readout::-webkit-scrollbar-thumb { background: #549ca8; border-radius: 99px; }
 
 @media (max-width: 1200px) and (min-width: 861px) {
-  #readout { width: 250px; top: 118px; }
+  #readout { width: 250px; top: 198px; max-height: calc(100dvh - 212px); }
   #title { width: 280px; }
   #title h1 { font-size: 34px; }
   #controls { width: min(460px, calc(100vw - 480px)); min-width: 240px; }

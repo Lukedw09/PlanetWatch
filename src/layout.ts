@@ -114,7 +114,7 @@ export function leftColumnLayout(vw: number, vh: number, content: HudContent): H
   const dial: Box = { x: COL_LEFT, y: dialTop, w: dialSide, h: dialSide };
 
   const readoutW = vw <= 1200 ? 250 : 292;
-  const readoutTop = vw <= 1200 ? 118 : 128;
+  const readoutTop = vw <= 1200 ? 198 : 156;
   const readout: Box = {
     x: vw - 20 - readoutW,
     y: readoutTop,

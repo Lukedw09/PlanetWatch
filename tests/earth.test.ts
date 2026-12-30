@@ -36,7 +36,10 @@ import {
   earthCloudAlpha,
   earthCloudDates,
   earthCloudImageUrl,
+  earthCloudMissing,
   earthCloudOpacity,
+  fillCloudGaps,
+  proceduralCloudAlpha,
 } from "../src/earthClouds";
 import { orbitDiagramLayout } from "../src/diagrams";
 import { dot, lengthOf } from "../src/ephemeris";
@@ -281,8 +284,123 @@ describe("live Earth clouds", () => {
     expect(earthCloudAlpha(20, 40, 70, 255, 10)).toBe(0);
     expect(earthCloudAlpha(0, 0, 0, 255, 0)).toBe(0);
     expect(earthCloudAlpha(240, 240, 240, 255, 80)).toBeLessThan(earthCloudAlpha(240, 240, 240, 255, 20));
+    expect(earthCloudMissing(0, 0, 0, 255)).toBe(true);
+    expect(earthCloudMissing(18, 42, 78, 255)).toBe(false);
+  });
+
+  it("fills north and south polar no-data caps with matching procedural clouds", () => {
+    const width = 64;
+    const height = 32;
+    const source = winterCaps(width, height, { north: true, south: true });
+    const filled = fillCloudGaps(source, width, height);
+    const alphaAt = (x: number, y: number) => filled[(y * width + x) * 4 + 3] ?? 0;
+    const rowMean = (y: number) => {
+      let sum = 0;
+      for (let x = 0; x < width; x++) sum += alphaAt(x, y);
+      return sum / width;
+    };
+
+    expect(rowMean(0)).toBeGreaterThan(12);
+    expect(rowMean(height - 1)).toBeGreaterThan(12);
+    expect(rowMean(0)).toBeLessThan(230);
+    expect(rowMean(height - 1)).toBeLessThan(230);
+    expect(Math.abs(rowMean(0) - rowMean(height - 1))).toBeLessThan(40);
+
+    let northJump = 0;
+    let southJump = 0;
+    for (let x = 0; x < width; x++) {
+      northJump = Math.max(northJump, Math.abs(alphaAt(x, 4) - alphaAt(x, 5)));
+      southJump = Math.max(southJump, Math.abs(alphaAt(x, height - 6) - alphaAt(x, height - 5)));
+    }
+    expect(northJump).toBeLessThan(90);
+    expect(southJump).toBeLessThan(90);
+    expect(proceduralCloudAlpha(90, 0)).toBeCloseTo(proceduralCloudAlpha(90, 180), 5);
+    expect(proceduralCloudAlpha(-90, 40)).toBeCloseTo(proceduralCloudAlpha(-90, -120), 5);
+    expect(proceduralCloudAlpha(12, -180)).toBeCloseTo(proceduralCloudAlpha(12, 180), 5);
+  });
+
+  it("fills a southern winter cap the same way as a northern winter cap", () => {
+    const width = 64;
+    const height = 32;
+    const north = fillCloudGaps(winterCaps(width, height, { north: true, south: false }), width, height);
+    const south = fillCloudGaps(winterCaps(width, height, { north: false, south: true }), width, height);
+    const rowMean = (filled: Uint8ClampedArray, y: number) => {
+      let sum = 0;
+      for (let x = 0; x < width; x++) sum += filled[(y * width + x) * 4 + 3] ?? 0;
+      return sum / width;
+    };
+    expect(rowMean(north, 0)).toBeGreaterThan(18);
+    expect(rowMean(south, height - 1)).toBeGreaterThan(18);
+    expect(Math.abs(rowMean(north, 0) - rowMean(south, height - 1))).toBeLessThan(36);
+    expect(Math.abs(rowMean(north, 4) - rowMean(south, height - 5))).toBeLessThan(36);
+
+    const flippedSouth = flipVertical(winterCaps(width, height, { north: false, south: true }), width, height);
+    const filledFlipped = fillCloudGaps(flippedSouth, width, height);
+    expect(Math.abs(rowMean(north, 0) - rowMean(filledFlipped, 0))).toBeLessThan(28);
+  });
+
+  it("fills dark swath gaps instead of leaving empty holes", () => {
+    const width = 64;
+    const height = 32;
+    const source = winterCaps(width, height, { north: false, south: false });
+    for (let y = 12; y < 20; y++) {
+      for (let x = 20; x < 36; x++) {
+        const i = (y * width + x) * 4;
+        source[i] = 0;
+        source[i + 1] = 0;
+        source[i + 2] = 0;
+      }
+    }
+    const filled = fillCloudGaps(source, width, height);
+    let minGap = 255;
+    for (let y = 12; y < 20; y++) {
+      for (let x = 20; x < 36; x++) {
+        minGap = Math.min(minGap, filled[(y * width + x) * 4 + 3] ?? 0);
+      }
+    }
+    expect(minGap).toBeGreaterThan(18);
   });
 });
+
+function winterCaps(
+  width: number,
+  height: number,
+  caps: { north: boolean; south: boolean },
+): Uint8ClampedArray {
+  const source = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const polarCap = (caps.north && y < 5) || (caps.south && y >= height - 5);
+      const cloudBand = y === 8 || y === height - 9;
+      if (polarCap) {
+        source[i] = 0;
+        source[i + 1] = 0;
+        source[i + 2] = 0;
+      } else if (cloudBand) {
+        source[i] = 230;
+        source[i + 1] = 232;
+        source[i + 2] = 236;
+      } else {
+        source[i] = 24;
+        source[i + 1] = 48;
+        source[i + 2] = 86;
+      }
+      source[i + 3] = 255;
+    }
+  }
+  return source;
+}
+
+function flipVertical(source: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(source.length);
+  for (let y = 0; y < height; y++) {
+    const src = y * width * 4;
+    const dst = (height - 1 - y) * width * 4;
+    out.set(source.subarray(src, src + width * 4), dst);
+  }
+  return out;
+}
 
 describe("Earth orbit hit target, wiggle, and double tap", () => {
   it("hits a generous radius around the blue Earth dot", () => {
