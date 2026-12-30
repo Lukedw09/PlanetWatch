@@ -163,6 +163,10 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   background: radial-gradient(circle at 35% 32%, #d2e8ff, #60a0e0 42%, #4070a0 74%, #2a4d78);
   box-shadow: inset -3px -2px 4px rgba(0, 0, 0, 0.35);
 }
+body[data-planet="earth"] .earth {
+  background: radial-gradient(circle at 35% 32%, #fff6c2, #f8f090 46%, #e0c85a 78%, #b89a32);
+  box-shadow: inset -3px -2px 4px rgba(80, 60, 0, 0.28);
+}
 .track {
   grid-column: 2;
   grid-row: 1 / span 2;
@@ -227,7 +231,9 @@ body[data-planet="saturn"] #dist-planet {
   bottom: -9px;
 }
 
-#orbit { z-index: 4; overflow: hidden; }
+#orbit { z-index: 4; overflow: hidden; pointer-events: auto; }
+#orbit-canvas { pointer-events: auto; touch-action: manipulation; }
+#orbit-canvas.earth-hot { cursor: pointer; }
 #dial { z-index: 4; overflow: visible; }
 #orbit canvas, #moons-canvas { width: 100%; height: 100%; display: block; }
 #dial canvas {
@@ -262,11 +268,11 @@ body[data-planet="saturn"] #dist-planet {
 
 #readout {
   position: absolute;
-  top: 128px;
+  top: 156px;
   right: 20px;
   bottom: 14px;
   width: 292px;
-  max-height: calc(100dvh - 142px);
+  max-height: calc(100dvh - 170px);
   z-index: 4;
   overflow-x: hidden;
   overflow-y: auto;
@@ -677,7 +683,7 @@ body[data-planet="saturn"] #dist-planet {
 #readout::-webkit-scrollbar-thumb { background: #549ca8; border-radius: 99px; }
 
 @media (max-width: 1200px) and (min-width: 861px) {
-  #readout { width: 250px; top: 118px; }
+  #readout { width: 250px; top: 198px; max-height: calc(100dvh - 212px); }
   #title { width: 280px; }
   #title h1 { font-size: 34px; }
   #controls { width: min(460px, calc(100vw - 480px)); min-width: 240px; }
@@ -716,6 +722,30 @@ body[data-planet="saturn"] #dist-planet {
   #left-col { display: contents; }
   #left-col > * { position: relative; }
   #event { display: none; }
+  body[data-planet="earth"] #app {
+    grid-template-areas:
+      "title title"
+      "stage stage"
+      "distance distance"
+      "event event"
+      "moons moons"
+      "tabs tabs"
+      "panel controls";
+  }
+  body[data-planet="earth"]:not([data-moons="true"]) #app {
+    grid-template-areas:
+      "title title"
+      "stage stage"
+      "distance distance"
+      "event event"
+      "tabs tabs"
+      "panel controls";
+  }
+  body[data-planet="earth"] #event {
+    display: block;
+    grid-area: event;
+    padding: 0 10px 4px;
+  }
   #moons-canvas { display: none; }
   body[data-moons="true"] #moons-canvas {
     display: block;
@@ -763,7 +793,7 @@ body[data-planet="saturn"] #dist-planet {
   #dist-caption {
     font-size: 10.5px;
     letter-spacing: -0.04em;
-    white-space: nowrap;
+    white-space: normal;
   }
   #tabs { display: flex; gap: 8px; padding: 4px 12px 8px; }
   #tabs button {
@@ -786,10 +816,10 @@ body[data-planet="saturn"] #dist-planet {
   #orbit.active, #dial.active, #readout.active { display: block; }
   #orbit.active, #dial.active {
     width: calc(100% - 12px);
-    height: auto;
-    aspect-ratio: 1;
-    max-height: 340px;
+    height: min(340px, calc(100vw - 24px));
+    min-height: 240px;
     margin: 0 0 8px 12px;
+    pointer-events: auto;
   }
   #readout.active {
     padding: 2px 0 20px 10px;
@@ -892,7 +922,18 @@ body[data-planet="saturn"] #dist-planet {
   body:not([data-panel="readout"]):not([data-moons="true"]) #app {
     grid-template-areas: "title" "stage" "distance" "tabs" "panel" "controls";
   }
+  body[data-planet="earth"]:not([data-panel="readout"]) #app {
+    grid-template-areas: "title" "stage" "distance" "event" "moons" "tabs" "panel" "controls";
+  }
+  body[data-planet="earth"]:not([data-panel="readout"]):not([data-moons="true"]) #app {
+    grid-template-areas: "title" "stage" "distance" "event" "tabs" "panel" "controls";
+  }
   body:not([data-panel="readout"]) #controls { margin: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+  body[data-panel="orbit"] #controls,
+  body[data-panel="dial"] #controls {
+    position: relative;
+    top: auto;
+  }
   body:not([data-panel="readout"]) .loc-row { flex-direction: row; align-items: center; }
   body:not([data-panel="readout"]) .time-row,
   body:not([data-panel="readout"]) .play-row,

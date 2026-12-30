@@ -58,6 +58,17 @@ describe("bundled planet maps", () => {
     });
   }
 
+  it("ships 2K Earth day and night maps from the same texture set", () => {
+    expect(jpegSize(readFileSync(new URL("../public/textures/earth.jpg", import.meta.url)))).toEqual({
+      width: 2048,
+      height: 1024,
+    });
+    expect(jpegSize(readFileSync(new URL("../public/textures/earth_night.jpg", import.meta.url)))).toEqual({
+      width: 2048,
+      height: 1024,
+    });
+  });
+
   it("keeps Uranus and Neptune at 2K and Mars relief at 2K", () => {
     expect(jpegSize(readFileSync(new URL("../public/textures/uranus.jpg", import.meta.url)))).toEqual({
       width: 2048,

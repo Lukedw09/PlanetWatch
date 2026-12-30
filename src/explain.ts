@@ -106,6 +106,22 @@ export function explanation(id: string, placeLabel: string, planet: string): Exp
       title: "Finder",
       body: `${planet} is faint enough that the eye usually cannot pick it out of the star field. Use the altitude and azimuth as a finder chart, start at low power, and raise the magnification until the disk shows. Uranus is a tiny blue-green disk. Neptune is smaller and a deeper blue.`,
     },
+    sundistance: {
+      title: "Sun distance",
+      body: `How far Earth is from the Sun at this moment, in astronomical units and kilometers. One AU is the average Earth–Sun distance. The left-column bar is this same distance, running from perihelion near 0.983 AU to aphelion near 1.017 AU.`,
+    },
+    daylength: {
+      title: "Day length",
+      body: `Hours of daylight at ${place} for the current solar day, from sunrise to sunset. Near the solstices this is short in one hemisphere and long in the other. Polar day and polar night show as 24 h or 0 h.`,
+    },
+    solaralt: {
+      title: "Solar altitude",
+      body: `How high the Sun is above the horizon at ${place} right now. 0° is sunrise or sunset, 90° would be straight overhead, and a negative value means the Sun is down. Scrub the clock and watch this number carry your pin across the terminator.`,
+    },
+    axial: {
+      title: "Axial tilt",
+      body: `Earth's axis is tipped 23.4° from the perpendicular to its orbit. The live subsolar latitude is where the Sun is overhead right now: near +23.4° at the June solstice and −23.4° at the December solstice.`,
+    },
   };
   return (
     texts[id] ?? {

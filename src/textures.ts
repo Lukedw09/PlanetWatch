@@ -1,4 +1,4 @@
-import type { PlanetId } from "./ephemeris";
+import type { ViewId } from "./ephemeris";
 
 type RGB = [number, number, number];
 
@@ -146,6 +146,24 @@ function neptune(lon: number, lat: number, n: number): RGB {
   return c;
 }
 
+function earth(lon: number, lat: number, n: number): RGB {
+  const geoLon = lon > 180 ? lon - 360 : lon;
+  let c: RGB = [28, 72, 138];
+  const land = (lon0: number, lat0: number, sx: number, sy: number, color: RGB) => {
+    const e = (angDiff(geoLon, lon0) / sx) ** 2 + ((lat - lat0) / sy) ** 2;
+    if (e < 1) c = mix(c, color, 0.88 * (1 - e) ** 0.55);
+  };
+  land(-100, 45, 38, 22, [86, 122, 62]);
+  land(-60, -8, 22, 28, [54, 110, 52]);
+  land(20, 8, 28, 32, [168, 142, 78]);
+  land(25, 50, 30, 16, [92, 124, 70]);
+  land(90, 50, 50, 22, [120, 128, 72]);
+  land(134, -25, 20, 14, [176, 132, 78]);
+  if (lat > 72) c = mix([236, 240, 242], c, (90 - lat) / 18);
+  if (lat < -68) c = mix([232, 236, 240], c, (lat + 90) / 22);
+  return mix(c, [c[0] + 10, c[1] + 10, c[2] + 8], (n - 0.5) * 0.2);
+}
+
 function craters(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -172,10 +190,10 @@ function craters(canvas: HTMLCanvasElement): void {
   }
 }
 
-const cache = new Map<PlanetId, HTMLCanvasElement>();
+const cache = new Map<ViewId, HTMLCanvasElement>();
 
 /** Equirectangular map. Jupiter's Great Red Spot is painted at longitude 134°, latitude 22°S. */
-export function planetTexture(id: PlanetId): HTMLCanvasElement {
+export function planetTexture(id: ViewId): HTMLCanvasElement {
   const hit = cache.get(id);
   if (hit) return hit;
   let canvas: HTMLCanvasElement;
@@ -187,6 +205,7 @@ export function planetTexture(id: PlanetId): HTMLCanvasElement {
     craters(canvas);
   } else if (id === "venus") canvas = paint(1024, 512, venus);
   else if (id === "uranus") canvas = paint(1024, 512, uranus);
+  else if (id === "earth") canvas = paint(1024, 512, earth);
   else canvas = paint(1024, 512, neptune);
   cache.set(id, canvas);
   return canvas;

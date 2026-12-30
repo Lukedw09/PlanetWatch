@@ -1,4 +1,4 @@
-import type { PlanetId } from "./ephemeris";
+import type { ViewId } from "./ephemeris";
 
 /**
  * Residual nightside brightness on the 2D compass and icons, as an sRGB multiplier.
@@ -26,7 +26,7 @@ export const MIN_TWILIGHT_BAND = 0.02;
  * Venus's cloud deck scatters a few degrees past the geometric terminator.
  * Airless Mercury stays tight. The value is continuous — never a flat gray shelf.
  */
-export function terminatorSoftness(id: PlanetId): number {
+export function terminatorSoftness(id: ViewId): number {
   switch (id) {
     case "venus":
       return 0.2;
@@ -40,6 +40,8 @@ export function terminatorSoftness(id: PlanetId): number {
     case "uranus":
     case "neptune":
       return 0.15;
+    case "earth":
+      return 0.18;
     default:
       return 0.14;
   }
