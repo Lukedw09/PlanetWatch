@@ -15,8 +15,62 @@ function where(place: string): string {
   return place;
 }
 
-export function explanation(id: string, placeLabel: string, planet: string): Explanation {
+const EARTH_TEXTS = (place: string): Record<string, Explanation> => ({
+  visibility: {
+    title: "Visibility",
+    body: `You are standing on Earth at ${place}. This globe is the planet underfoot, centered on your location with north up. The day-night line and the Sun's path show local day and night.`,
+  },
+  sundistance: {
+    title: "Sun distance",
+    body: `How far Earth is from the Sun at this moment, in astronomical units and kilometers. One AU is the average Earth–Sun distance. The left-column bar is this same distance, running from perihelion near 0.983 AU to aphelion near 1.017 AU.`,
+  },
+  rise: {
+    title: "Sunrise",
+    body: `The next time the Sun rises at ${place}, in your local timezone. The dimmer line is Universal Time. Sunrise is the moment the upper limb of the Sun appears, and the time already includes a typical amount of atmospheric refraction, which lifts the Sun slightly when it is near the horizon.`,
+  },
+  transit: {
+    title: "Solar noon",
+    body: `The next time the Sun crosses the north–south line at ${place}. That is local solar noon, when the Sun stands highest for the day. The time is local, with Universal Time underneath.`,
+  },
+  set: {
+    title: "Sunset",
+    body: `The next time the Sun sets at ${place}, in your local timezone, with Universal Time underneath. Sunset is the moment the upper limb of the Sun disappears, including a typical amount of atmospheric refraction.`,
+  },
+  daylength: {
+    title: "Day length",
+    body: `Hours of daylight at ${place} for the current solar day, from sunrise to sunset. Near the solstices this is short in one hemisphere and long in the other. Polar day and polar night show as 24 h or 0 h.`,
+  },
+  solaralt: {
+    title: "Solar altitude",
+    body: `How high the Sun is above the horizon at ${place} right now. 0° is sunrise or sunset, 90° would be straight overhead, and a negative value means the Sun is down. The pin stays on your city while the terminator moves across the globe.`,
+  },
+  axial: {
+    title: "Axial tilt",
+    body: `Earth's axis is tipped about 23.4° from the perpendicular to its orbit. The live subsolar latitude is where the Sun is overhead right now: near +23.4° at the June solstice and −23.4° at the December solstice. The compass shows that lean edge-on, with ecliptic north up, so the local season is visible.`,
+  },
+});
+
+export const EARTH_READOUT_IDS = [
+  "visibility",
+  "sundistance",
+  "rise",
+  "transit",
+  "set",
+  "daylength",
+  "solaralt",
+  "axial",
+] as const;
+
+export function explanation(id: string, placeLabel: string, planet: string, bodyId?: string): Explanation {
   const place = where(placeLabel);
+  if (bodyId === "earth" || planet === "Earth") {
+    return (
+      EARTH_TEXTS(place)[id] ?? {
+        title: planet,
+        body: `A measured property of Earth at ${place} at the selected time.`,
+      }
+    );
+  }
   const texts: Record<string, Explanation> = {
     visibility: {
       title: "Visibility",
@@ -132,8 +186,8 @@ export function explanation(id: string, placeLabel: string, planet: string): Exp
 }
 
 /** Title is the value on the row. The line above it is the row's name. */
-export function popupCopy(id: string, value: string, placeLabel: string, planet: string): PopupCopy {
-  const text = explanation(id, placeLabel, planet);
+export function popupCopy(id: string, value: string, placeLabel: string, planet: string, bodyId?: string): PopupCopy {
+  const text = explanation(id, placeLabel, planet, bodyId);
   const title = value.trim() || text.title;
   const subtitle = title.toLowerCase() === text.title.toLowerCase() ? "" : text.title;
   return { title, subtitle, body: text.body };

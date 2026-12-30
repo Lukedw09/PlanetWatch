@@ -7,20 +7,26 @@ import {
   planetSnapshot,
 } from "../src/ephemeris";
 import {
+  EARTH_CAMERA_SIDE_DEG,
   EARTH_DOUBLE_MS,
   EARTH_HIT_RADIUS_PX,
   EARTH_WIGGLE_MS,
+  earthAxisLeanDeg,
   earthCameraDirection,
+  earthCompassCameraDirection,
+  earthCompassSnapshot,
   earthFrontScreen,
   earthMeshLocal,
   earthMeshLocalToGeo,
+  earthObliquityDeg,
+  earthSeasonCaption,
   earthSnapshot,
   earthTextureUv,
   earthViewUp,
-  eqjToGeographic,
+  eclipticNorthEqj,
   earthSunDistanceAu,
   earthTapKind,
-  earthTextureSubLon,
+  earthToSun,
   earthWiggle,
   formatApsisCountdown,
   geographicToEqj,
@@ -30,6 +36,7 @@ import {
   nextEarthApsis,
   observerPinLatLon,
   persistablePlanetId,
+  showsViewPill,
   subsolarPoint,
 } from "../src/earth";
 import {
@@ -41,14 +48,19 @@ import {
   fillCloudGaps,
   proceduralCloudAlpha,
 } from "../src/earthClouds";
-import { orbitDiagramLayout } from "../src/diagrams";
-import { dot, lengthOf } from "../src/ephemeris";
+import { compassSubsolarDirection, compassTextureGeographic, diskOverlay, orbitDiagramLayout, projectCompassPoint, projectedPoleMarker } from "../src/diagrams";
+import { dot, lengthOf, planetSubsolarSurface } from "../src/ephemeris";
 import { screenPoleAngle } from "../src/orient";
+import { explanation, popupCopy, EARTH_READOUT_IDS } from "../src/explain";
 
 const WHEN = new Date("2026-12-30T20:00:00Z");
 const LA = makeObserver(DEFAULT_LOCATION);
 const PERIHELION_SEASON = new Date("2026-01-04T12:00:00Z");
 const APHELION_SEASON = new Date("2026-07-05T12:00:00Z");
+const DECEMBER_SOLSTICE = new Date("2026-12-21T20:00:00Z");
+const JUNE_SOLSTICE = new Date("2026-06-21T12:00:00Z");
+const MARCH_EQUINOX = new Date("2026-03-20T12:00:00Z");
+const SEPTEMBER_EQUINOX = new Date("2026-09-23T12:00:00Z");
 
 describe("Earth Easter egg menu and persistence", () => {
   it("keeps Earth out of the seven-planet menu", () => {
@@ -102,6 +114,26 @@ describe("Earth–Sun geometry", () => {
     expect(sub.lonDeg).toBeLessThanOrEqual(180);
   });
 
+  it("gives the subsolar latitude and axis lean the right sign at solstices and equinoxes", () => {
+    const december = subsolarPoint(DECEMBER_SOLSTICE);
+    const june = subsolarPoint(JUNE_SOLSTICE);
+    const march = subsolarPoint(MARCH_EQUINOX);
+    const september = subsolarPoint(SEPTEMBER_EQUINOX);
+    expect(december.latDeg).toBeLessThan(-23);
+    expect(june.latDeg).toBeGreaterThan(23);
+    expect(Math.abs(march.latDeg)).toBeLessThan(1.2);
+    expect(Math.abs(september.latDeg)).toBeLessThan(1.2);
+    expect(earthAxisLeanDeg(DECEMBER_SOLSTICE)).toBeLessThan(-22);
+    expect(earthAxisLeanDeg(JUNE_SOLSTICE)).toBeGreaterThan(22);
+    expect(Math.abs(earthAxisLeanDeg(MARCH_EQUINOX))).toBeLessThan(1.5);
+    expect(Math.abs(earthAxisLeanDeg(SEPTEMBER_EQUINOX))).toBeLessThan(1.5);
+    expect(earthSeasonCaption(DECEMBER_SOLSTICE, DEFAULT_LOCATION.lat)).toMatch(/Northern winter/);
+    expect(earthSeasonCaption(DECEMBER_SOLSTICE, DEFAULT_LOCATION.lat)).toMatch(/away from the Sun/);
+    expect(earthSeasonCaption(JUNE_SOLSTICE, DEFAULT_LOCATION.lat)).toMatch(/Northern summer/);
+    expect(earthSeasonCaption(JUNE_SOLSTICE, DEFAULT_LOCATION.lat)).toMatch(/toward the Sun/);
+    expect(earthSeasonCaption(JUNE_SOLSTICE, -34)).toMatch(/Southern winter/);
+  });
+
   it("counts down to the next perihelion or aphelion", () => {
     const next = nextEarthApsis(WHEN);
     expect(next).not.toBeNull();
@@ -125,19 +157,27 @@ describe("observer pin and globe orientation", () => {
     expect(dot(snap.earth.observerDir, dir)).toBeCloseTo(1, 6);
   });
 
-  it("keeps the observer on the camera-facing hemisphere and uses real axial tilt", () => {
+  it("centers the main globe on the observer with Earth north up", () => {
     const snap = earthSnapshot(WHEN, LA, DEFAULT_LOCATION, { night: true });
     expect(isEarthSnapshot(snap)).toBe(true);
-    expect(dot(snap.toEarth, snap.earth.observerDir)).toBeGreaterThan(0.35);
     const north = RotationAxis(Body.Earth, WHEN).north;
     expect(snap.north.x).toBeCloseTo(north.x, 6);
     expect(snap.north.y).toBeCloseTo(north.y, 6);
     expect(snap.north.z).toBeCloseTo(north.z, 6);
-    expect(snap.earth.axialTiltDeg).toBeCloseTo(23.44, 2);
-    const cam = earthCameraDirection(snap.earth.observerDir, snap.toSun);
-    expect(lengthOf(cam)).toBeCloseTo(1, 6);
-    expect(earthTextureSubLon(WHEN, snap.toEarth)).toBeGreaterThanOrEqual(0);
-    expect(earthTextureSubLon(WHEN, snap.toEarth)).toBeLessThan(360);
+    expect(snap.earth.axialTiltDeg).toBeCloseTo(earthObliquityDeg(WHEN), 5);
+    expect(dot(snap.toEarth, snap.earth.observerDir)).toBeGreaterThan(0.999);
+    const cam = earthCameraDirection(WHEN, DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon);
+    expect(dot(cam, snap.toEarth)).toBeCloseTo(1, 6);
+    const up = earthViewUp(snap.toEarth, snap.north, 40);
+    expect(screenPoleAngle(snap.north, snap.toEarth, up)).toBeCloseTo(0, 5);
+    expect(showsViewPill("earth")).toBe(false);
+    expect(showsViewPill("jupiter")).toBe(true);
+    const compassCam = earthCompassCameraDirection(WHEN, snap.toSun);
+    expect(Math.abs(dot(compassCam, eclipticNorthEqj(WHEN)))).toBeLessThan(0.02);
+    const side = (Math.acos(Math.max(-1, Math.min(1, dot(compassCam, earthToSun(WHEN))))) * 180) / Math.PI;
+    expect(side).toBeGreaterThan(EARTH_CAMERA_SIDE_DEG - 8);
+    expect(side).toBeLessThan(EARTH_CAMERA_SIDE_DEG + 8);
+    expect(dot(geographicToEqj(WHEN, snap.earth.subsolar.latDeg, snap.earth.subsolar.lonDeg), snap.toSun)).toBeGreaterThan(0.999);
   });
 
   it("maps city pins onto the Earth texture UV convention", () => {
@@ -162,85 +202,187 @@ describe("observer pin and globe orientation", () => {
     expect(losAngeles.x).toBeLessThan(miami.x);
   });
 
-  it("faces the observer with geographic north up", () => {
-    const night = new Date("2026-12-30T02:15:00Z");
-    const florida = { name: "Florida", lat: 30.44, lon: -84.28, elevation: 0 };
-    const snap = earthSnapshot(night, makeObserver(florida), florida, { night: true });
-    const camera = eqjToGeographic(night, snap.toEarth);
-    expect(camera.latDeg).toBeCloseTo(florida.lat, 4);
-    expect(camera.lonDeg).toBeCloseTo(florida.lon, 4);
-    expect(dot(snap.toEarth, snap.earth.observerDir)).toBeGreaterThan(0.999);
-    expect(snap.earth.solarAltitudeDeg).toBeLessThan(-6);
-    const up = earthViewUp(snap.toEarth, snap.north, 0);
-    expect(screenPoleAngle(snap.north, snap.toEarth, up)).toBeCloseTo(0, 5);
-  });
-
-  it("keeps the pin and continents upright while the terminator sweeps", () => {
-    const florida = { name: "Florida", lat: 30.44, lon: -84.28, elevation: 0 };
-    const observer = makeObserver(florida);
+  it("keeps the observer pin centered while the terminator moves", () => {
     const t0 = new Date("2026-12-30T02:15:00Z");
     const samples = [0, 6, 12].map((hours) => {
       const date = new Date(t0.getTime() + hours * 3_600_000);
-      const snap = earthSnapshot(date, observer, florida, { night: true });
-      const pin = earthFrontScreen(date, florida.lat, florida.lon, snap.toEarth, snap.north);
-      const pole = earthFrontScreen(date, 90, 0, snap.toEarth, snap.north);
+      const snap = earthSnapshot(date, LA, DEFAULT_LOCATION, { night: true });
+      const pin = earthFrontScreen(date, DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon, snap.toEarth, snap.north);
       const sun = earthFrontScreen(date, snap.earth.subsolar.latDeg, snap.earth.subsolar.lonDeg, snap.toEarth, snap.north);
-      const up = earthViewUp(snap.toEarth, snap.north, 0);
-      return { date, snap, pin, pole, sun, poleAngle: screenPoleAngle(snap.north, snap.toEarth, up) };
+      const up = earthViewUp(snap.toEarth, snap.north);
+      return { snap, pin, sun, poleAngle: screenPoleAngle(snap.north, snap.toEarth, up) };
     });
     for (const sample of samples) {
       expect(sample.pin.x).toBeCloseTo(0, 5);
       expect(sample.pin.y).toBeCloseTo(0, 5);
       expect(sample.pin.front).toBeGreaterThan(0.999);
-      expect(sample.pole.x).toBeCloseTo(0, 5);
-      expect(sample.pole.y).toBeGreaterThan(0.7);
       expect(sample.poleAngle).toBeCloseTo(0, 5);
-      const camera = eqjToGeographic(sample.date, sample.snap.toEarth);
-      expect(camera.latDeg).toBeCloseTo(florida.lat, 4);
-      expect(camera.lonDeg).toBeCloseTo(florida.lon, 4);
     }
     expect(Math.abs(samples[1]!.sun.x - samples[0]!.sun.x)).toBeGreaterThan(0.4);
-    expect(Math.abs(samples[2]!.sun.x - samples[0]!.sun.x)).toBeGreaterThan(0.4);
     expect(samples[0]!.snap.subLonDeg).toBeCloseTo(samples[1]!.snap.subLonDeg, 4);
-    expect(samples[0]!.snap.subLonDeg).toBeCloseTo(samples[2]!.snap.subLonDeg, 4);
+    expect(dot(samples[0]!.snap.toEarth, samples[1]!.snap.toEarth)).toBeLessThan(0.98);
   });
 
-  it("maps Los Angeles, Florida, and London pins onto the city longitudes", () => {
-    const cities = [
-      { name: "Los Angeles", lat: 34.0522, lon: -118.2437 },
-      { name: "Tallahassee", lat: 30.44, lon: -84.28 },
-      { name: "London", lat: 51.5072, lon: -0.1276 },
-    ];
-    const when = new Date("2026-12-30T02:15:00Z");
-    for (const city of cities) {
-      const location = { name: city.name, lat: city.lat, lon: city.lon, elevation: 0 };
-      const snap = earthSnapshot(when, makeObserver(location), location, { night: true });
-      const pin = earthFrontScreen(when, city.lat, city.lon, snap.toEarth, snap.north);
-      expect(pin.x, city.name).toBeCloseTo(0, 5);
-      expect(pin.y, city.name).toBeCloseTo(0, 5);
-      expect(earthMeshLocalToGeo(earthMeshLocal(city.lat, city.lon)).lonDeg, city.name).toBeCloseTo(city.lon, 5);
+  it("centers the pin for Los Angeles, Tromsø, and Ushuaia and keeps the compass edge-on", () => {
+    const cases = [
+      { name: "Los Angeles", lat: 34.0522, lon: -118.2437, day: new Date("2026-12-30T20:00:00Z") },
+      { name: "Tromsø", lat: 69.6492, lon: 18.9553, day: new Date("2026-12-30T11:00:00Z") },
+      { name: "Ushuaia", lat: -54.8019, lon: -68.303, day: new Date("2026-06-21T16:30:00Z") },
+    ] as const;
+    for (const place of cases) {
+      const location = { name: place.name, lat: place.lat, lon: place.lon, elevation: 0 };
+      const snap = earthSnapshot(place.day, makeObserver(location), location, { night: true });
+      const pin = earthFrontScreen(place.day, place.lat, place.lon, snap.toEarth, snap.north);
+      const compass = earthCompassSnapshot(snap);
+      expect(pin.front, place.name).toBeGreaterThan(0.999);
+      expect(Math.abs(pin.x), place.name).toBeLessThan(0.02);
+      expect(Math.abs(pin.y), place.name).toBeLessThan(0.02);
+      expect(Math.abs(dot(compass.toEarth, compass.earth.eclipticNorth)), place.name).toBeLessThan(0.02);
+      const compassUp = earthViewUp(compass.toEarth, compass.earth.eclipticNorth);
+      expect(screenPoleAngle(compass.earth.eclipticNorth, compass.toEarth, compassUp), place.name).toBeCloseTo(0, 5);
     }
   });
 
-  it("puts Los Angeles west of New York on the un-mirrored front hemisphere", () => {
-    const noon = new Date("2026-12-30T20:00:00Z");
-    const snap = earthSnapshot(noon, LA, DEFAULT_LOCATION, { night: true });
-    const losAngeles = earthFrontScreen(noon, 34.0522, -118.2437, snap.toEarth, snap.north);
-    const newYork = earthFrontScreen(noon, 40.7128, -74.006, snap.toEarth, snap.north);
-    expect(losAngeles.front).toBeGreaterThan(0.2);
-    expect(newYork.front).toBeGreaterThan(0.2);
-    expect(losAngeles.x).toBeLessThan(newYork.x);
-    expect(Math.abs(losAngeles.x)).toBeLessThan(0.02);
-    expect(Math.abs(losAngeles.y)).toBeLessThan(0.02);
-    expect(newYork.x).toBeGreaterThan(0.3);
-    const subsolar = earthFrontScreen(noon, snap.earth.subsolar.latDeg, snap.earth.subsolar.lonDeg, snap.toEarth, snap.north);
-    expect(subsolar.front).toBeGreaterThan(0.5);
-    expect(Math.abs(snap.earth.subsolar.lonDeg - DEFAULT_LOCATION.lon)).toBeLessThan(8);
+  it("places the Earth compass marker on the projected north end of the spin axis", () => {
+    const date = new Date("2026-12-30T20:00:00Z");
+    const snap = earthCompassSnapshot(earthSnapshot(date, LA, DEFAULT_LOCATION, { night: true }));
+    const up = snap.earth.eclipticNorth;
+    const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun, up, false);
+    const marker = projectedPoleMarker(snap.north, snap.toEarth, up, false);
+    const northEnd = overlay.meridian[overlay.meridian.length - 1]!;
+    const axisLen = Math.hypot(northEnd.x, northEnd.y) || 1;
+    expect(marker.x).toBeCloseTo(overlay.pole.x, 6);
+    expect(marker.y).toBeCloseTo(overlay.pole.y, 6);
+    expect(marker.x).toBeCloseTo(northEnd.x / axisLen, 5);
+    expect(marker.y).toBeCloseTo(northEnd.y / axisLen, 5);
+    const mirrored = projectedPoleMarker(snap.north, snap.toEarth, up, true);
+    expect(Math.abs(marker.x)).toBeGreaterThan(0.15);
+    expect(Math.sign(marker.x)).toBe(-Math.sign(mirrored.x));
+  });
+
+  it("places the compass subsolar dot on the true subsolar point", () => {
+    const cases = [
+      { date: new Date("2026-03-20T14:46:00Z"), lat: 0 },
+      { date: new Date("2026-09-23T00:05:00Z"), lat: 0 },
+      { date: new Date("2026-06-21T12:00:00Z"), lat: 23.4 },
+      { date: new Date("2026-12-21T20:00:00Z"), lat: -23.4 },
+    ];
+    for (const row of cases) {
+      const live = earthSnapshot(row.date, LA, DEFAULT_LOCATION, { night: true });
+      const snap = earthCompassSnapshot(live);
+      const sub = subsolarPoint(row.date);
+      const surface = compassSubsolarDirection(snap);
+      const overlay = diskOverlay(snap.north, snap.toEarth, surface, snap.earth.eclipticNorth, false);
+      const screen = projectCompassPoint(
+        geographicToEqj(row.date, sub.latDeg, sub.lonDeg),
+        snap.toEarth,
+        snap.earth.eclipticNorth,
+        false,
+      );
+      expect(sub.latDeg, row.date.toISOString()).toBeGreaterThan(row.lat - 0.6);
+      expect(sub.latDeg, row.date.toISOString()).toBeLessThan(row.lat + 0.6);
+      expect(dot(surface, snap.toSun), row.date.toISOString()).toBeGreaterThan(0.999);
+      expect(dot(surface, snap.north), row.date.toISOString()).toBeCloseTo(Math.sin((sub.latDeg * Math.PI) / 180), 5);
+      expect(overlay.subSolar.x, row.date.toISOString()).toBeCloseTo(screen.x, 5);
+      expect(overlay.subSolar.y, row.date.toISOString()).toBeCloseTo(screen.y, 5);
+      expect(overlay.subSolar.front, row.date.toISOString()).toBeCloseTo(screen.front, 5);
+      expect(dot(surface, snap.toSun), row.date.toISOString()).toBeGreaterThan(dot(snap.north, snap.toSun));
+      expect(dot(surface, snap.toSun), row.date.toISOString()).toBeGreaterThan(
+        dot(geographicToEqj(row.date, sub.latDeg + 8, sub.lonDeg), snap.toSun),
+      );
+      expect(dot(live.toSun, geographicToEqj(row.date, sub.latDeg, sub.lonDeg))).toBeGreaterThan(0.999);
+      if (overlay.subSolar.front > 0) {
+        const pa = screenPoleAngle(snap.north, snap.toEarth, snap.earth.eclipticNorth);
+        const painted = compassTextureGeographic(snap, pa, true, overlay.subSolar.x, overlay.subSolar.y);
+        expect(painted, row.date.toISOString()).not.toBeNull();
+        expect(painted!.latDeg, row.date.toISOString()).toBeGreaterThan(sub.latDeg - 1);
+        expect(painted!.latDeg, row.date.toISOString()).toBeLessThan(sub.latDeg + 1);
+        const dlon = ((painted!.lonDeg - sub.lonDeg + 540) % 360) - 180;
+        expect(Math.abs(dlon), row.date.toISOString()).toBeLessThan(1);
+      }
+    }
+    const later = new Date("2026-06-21T18:00:00Z");
+    const noon = subsolarPoint(JUNE_SOLSTICE);
+    const spun = subsolarPoint(later);
+    expect(Math.abs(spun.lonDeg - noon.lonDeg)).toBeGreaterThan(40);
+    expect(spun.latDeg).toBeCloseTo(noon.latDeg, 1);
+
+    const equinox = earthCompassSnapshot(earthSnapshot(MARCH_EQUINOX, LA, DEFAULT_LOCATION, { night: true }));
+    const farSide = diskOverlay(
+      equinox.north,
+      { x: -equinox.toEarth.x, y: -equinox.toEarth.y, z: -equinox.toEarth.z },
+      compassSubsolarDirection(equinox),
+      equinox.earth.eclipticNorth,
+      false,
+    ).subSolar;
+    expect(farSide.front).toBeLessThan(0);
+  });
+
+  it("runs the Earth compass terminator through both poles at the equinoxes", () => {
+    for (const date of [MARCH_EQUINOX, SEPTEMBER_EQUINOX]) {
+      const snap = earthCompassSnapshot(earthSnapshot(date, LA, DEFAULT_LOCATION, { night: true }));
+      expect(Math.abs(dot(snap.north, snap.toSun)), date.toISOString()).toBeLessThan(0.03);
+      const overlay = diskOverlay(snap.north, snap.toEarth, compassSubsolarDirection(snap), snap.earth.eclipticNorth, false);
+      const northPole = overlay.meridian[overlay.meridian.length - 1]!;
+      const southPole = overlay.meridian[0]!;
+      expect(Math.hypot(northPole.x, northPole.y), date.toISOString()).toBeGreaterThan(0.2);
+      expect(Math.hypot(southPole.x, southPole.y), date.toISOString()).toBeGreaterThan(0.2);
+    }
+  });
+
+  it("places each planet compass dot on that planet's subsolar point", () => {
+    const date = new Date("2026-06-21T12:00:00Z");
+    for (const id of ["mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune"] as const) {
+      const snap = planetSnapshot(id, date, LA);
+      const sub = planetSubsolarSurface(id, date, snap.toSun);
+      const overlay = diskOverlay(snap.north, snap.toEarth, compassSubsolarDirection(snap));
+      const fromSun = diskOverlay(snap.north, snap.toEarth, snap.toSun);
+      const poleLat = (Math.asin(Math.max(-1, Math.min(1, dot(snap.north, snap.toSun) / (Math.hypot(snap.north.x, snap.north.y, snap.north.z) * Math.hypot(snap.toSun.x, snap.toSun.y, snap.toSun.z))))) * 180) / Math.PI;
+      expect(sub.latDeg, id).toBeCloseTo(poleLat, 5);
+      const sun = {
+        x: snap.toSun.x / Math.hypot(snap.toSun.x, snap.toSun.y, snap.toSun.z),
+        y: snap.toSun.y / Math.hypot(snap.toSun.x, snap.toSun.y, snap.toSun.z),
+        z: snap.toSun.z / Math.hypot(snap.toSun.x, snap.toSun.y, snap.toSun.z),
+      };
+      const north = {
+        x: snap.north.x / Math.hypot(snap.north.x, snap.north.y, snap.north.z),
+        y: snap.north.y / Math.hypot(snap.north.x, snap.north.y, snap.north.z),
+        z: snap.north.z / Math.hypot(snap.north.x, snap.north.y, snap.north.z),
+      };
+      expect(dot(sub.direction, sun), id).toBeGreaterThan(0.999);
+      expect(dot(compassSubsolarDirection(snap), sun), id).toBeGreaterThan(0.999);
+      expect(overlay.subSolar.x, id).toBeCloseTo(fromSun.subSolar.x, 5);
+      expect(overlay.subSolar.y, id).toBeCloseTo(fromSun.subSolar.y, 5);
+      expect(dot(sub.direction, sun), id).toBeGreaterThan(dot(north, sun));
+    }
+  });
+
+  it("draws the Earth compass with east to the right", () => {
+    const date = new Date("2026-12-30T14:08:00Z");
+    const snap = earthCompassSnapshot(earthSnapshot(date, LA, DEFAULT_LOCATION, { night: true }));
+    const chile = projectCompassPoint(geographicToEqj(date, -33.45, -70.67), snap.toEarth, snap.earth.eclipticNorth, false);
+    const brazil = projectCompassPoint(geographicToEqj(date, -15.78, -47.93), snap.toEarth, snap.earth.eclipticNorth, false);
+    const africa = projectCompassPoint(geographicToEqj(date, 5, 20), snap.toEarth, snap.earth.eclipticNorth, false);
+    const sub = projectCompassPoint(compassSubsolarDirection(snap), snap.toEarth, snap.earth.eclipticNorth, false);
+    expect(brazil.front).toBeGreaterThan(0.2);
+    expect(africa.front).toBeGreaterThan(0.2);
+    expect(brazil.x).toBeGreaterThan(chile.x);
+    expect(africa.x).toBeGreaterThan(brazil.x);
+    expect(sub.x).toBeGreaterThan(brazil.x);
+    expect(sub.x).toBeLessThan(africa.x);
+    expect(sub.front).toBeGreaterThan(0.2);
+    const pa = screenPoleAngle(snap.north, snap.toEarth, snap.earth.eclipticNorth);
+    const painted = compassTextureGeographic(snap, pa, true, brazil.x, brazil.y);
+    expect(painted).not.toBeNull();
+    expect(painted!.latDeg).toBeGreaterThan(-16.8);
+    expect(painted!.latDeg).toBeLessThan(-14.8);
+    expect(painted!.lonDeg).toBeGreaterThan(-48.9);
+    expect(painted!.lonDeg).toBeLessThan(-46.9);
   });
 
   it("fills the Earth readout stats for Los Angeles", () => {
     const snap = earthSnapshot(WHEN, LA, DEFAULT_LOCATION, { night: true });
-    expect(snap.badge).toBe("Right underfoot");
+    expect(snap.badge).toBe("Standing on Earth");
     expect(snap.altitudeDeg).toBe(-90);
     expect(snap.distanceAu).toBe(0);
     expect(snap.distanceKm).toBe(0);
@@ -426,5 +568,57 @@ describe("Earth orbit hit target, wiggle, and double tap", () => {
     expect(earthTapKind(first, 1000 + EARTH_DOUBLE_MS - 20, 42, 51)).toBe("double");
     expect(earthTapKind(first, 1000 + EARTH_DOUBLE_MS + 40, 42, 51)).toBe("single");
     expect(earthTapKind(first, 1100, 40 + EARTH_HIT_RADIUS_PX + 8, 50)).toBe("single");
+  });
+});
+
+describe("Earth readout copy", () => {
+  const genericPlanetBits = [
+    /climbs above the horizon/,
+    /The next time Earth/,
+    /crosses the north–south line overhead/,
+    /drops below the horizon/,
+    /How high Earth is above the horizon/,
+    /distance from the center of the Earth to the center of Earth/,
+    /0 km from you/,
+  ];
+
+  it("gives every Earth row its own title and explanation", () => {
+    const titles: Record<string, string> = {
+      visibility: "Visibility",
+      sundistance: "Sun distance",
+      rise: "Sunrise",
+      transit: "Solar noon",
+      set: "Sunset",
+      daylength: "Day length",
+      solaralt: "Solar altitude",
+      axial: "Axial tilt",
+    };
+    for (const id of EARTH_READOUT_IDS) {
+      const text = explanation(id, "Los Angeles", "Earth", "earth");
+      expect(text.title, id).toBe(titles[id]);
+      expect(text.body.length, id).toBeGreaterThan(80);
+      for (const bit of genericPlanetBits) {
+        expect(text.body, id).not.toMatch(bit);
+      }
+      const planet = explanation(id === "rise" ? "rise" : "altitude", "Los Angeles", "Jupiter");
+      if (id === "rise") expect(text.body).not.toBe(planet.body);
+    }
+    const sunrise = explanation("rise", "Los Angeles", "Earth", "earth");
+    expect(sunrise.body).toMatch(/Sun rises/);
+    expect(sunrise.body).toMatch(/refraction/);
+    expect(sunrise.body).toMatch(/upper limb/);
+    const popup = popupCopy("rise", "7:12 AM", "Los Angeles", "Earth", "earth");
+    expect(popup.subtitle).toBe("Sunrise");
+    expect(popup.subtitle).not.toBe("Rise");
+  });
+
+  it("does not reuse the generic planet Rise popup on Earth", () => {
+    const earth = popupCopy("rise", "7:12 AM", "Los Angeles", "Earth", "earth");
+    const jupiter = popupCopy("rise", "7:12 AM", "Los Angeles", "Jupiter", "jupiter");
+    expect(jupiter.subtitle).toBe("Rise");
+    expect(jupiter.body).toMatch(/climbs above the horizon/);
+    expect(earth.subtitle).toBe("Sunrise");
+    expect(earth.body).not.toMatch(/climbs above the horizon/);
+    expect(earth.body).not.toMatch(/Rise already includes/);
   });
 });

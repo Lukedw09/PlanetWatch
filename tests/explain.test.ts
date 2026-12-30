@@ -45,6 +45,13 @@ describe("readout explainers", () => {
     expect(copy.body).toContain("Jupiter");
   });
 
+  it("titles the Earth sunrise popup Sunrise rather than Rise", () => {
+    const copy = popupCopy("rise", "6:54 AM", "Los Angeles", "Earth", "earth");
+    expect(copy.subtitle).toBe("Sunrise");
+    expect(copy.body).toMatch(/Sun rises at Los Angeles/);
+    expect(copy.body).not.toMatch(/climbs above the horizon/);
+  });
+
   it("draws a leader only when the card and the value are apart", () => {
     const line = leaderLine({ x: 10, y: 10, w: 40, h: 16 }, { x: 200, y: 80, w: 120, h: 80 });
     expect(line).not.toBeNull();

@@ -10,13 +10,14 @@ import {
   type Vec3,
   type ViewId,
 } from "./ephemeris";
-import { earthMeshLocal, earthViewUp, geographicToEqj, isEarthSnapshot } from "./earth";
+import { earthFixedAxes, earthMeshLocal, earthViewUp, geographicToEqj, isEarthSnapshot } from "./earth";
 import {
   EARTH_CLOUD_RADIUS,
   earthCloudOpacity,
   loadEarthCloudCanvas,
 } from "./earthClouds";
 import {
+  DEFAULT_VIEW_ADJUST,
   SATURN_RING_OUTER,
   moonLabelPads,
   moonLabelX,
@@ -332,7 +333,7 @@ export class PlanetStage {
     this.group.add(this.rings);
     this.group.add(this.shadowRoot);
     this.pin = new THREE.Mesh(
-      new THREE.SphereGeometry(0.028, 16, 12),
+      new THREE.SphereGeometry(0.038, 16, 12),
       new THREE.MeshBasicMaterial({ color: 0xfce4b4 }),
     );
     this.pin.visible = false;
@@ -593,6 +594,8 @@ export class PlanetStage {
     observer?: Observer,
   ): void {
     if (cssW < 2 || cssH < 2) return;
+    const earthView = isEarthSnapshot(snap);
+    const view = earthView ? DEFAULT_VIEW_ADJUST : viewAdjust;
     const pr = Math.min(2, window.devicePixelRatio || 1);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(cssW, cssH, false);
@@ -604,17 +607,17 @@ export class PlanetStage {
     if (snap.id === "earth") bodyPx = framePx * (mode === "mobile" ? 0.4 : 0.26);
     const zenith = observer ? zenithDirection(snap.date, observer) : { x: 0, y: 0, z: 1 };
     const up =
-      snap.id === "earth"
-        ? earthViewUp(snap.toEarth, snap.north, viewAdjust.rollDeg)
-        : viewCameraUp(viewAdjust, snap.toEarth, zenith, snap.north);
+      earthView
+        ? earthViewUp(snap.toEarth, snap.north)
+        : viewCameraUp(view, snap.toEarth, zenith, snap.north);
     if (snap.id === "saturn") {
       const pa = screenPoleAngle(snap.north, snap.toEarth, up);
       bodyPx = saturnFitBodyPx(bodyPx, cssW, cssH, mode, pa, snap.subLatDeg);
     }
     const fov = (35 * Math.PI) / 180;
     const dist = cssH / 2 / (bodyPx * Math.tan(fov / 2));
-    const view = v3(snap.toEarth).normalize();
-    this.camera.position.copy(view).multiplyScalar(Math.max(dist, 3.2));
+    const look = v3(snap.toEarth).normalize();
+    this.camera.position.copy(look).multiplyScalar(Math.max(dist, 3.2));
     this.camera.up.copy(v3(up));
     this.camera.near = Math.max(0.02, this.camera.position.length() - 10);
     this.camera.far = this.camera.position.length() + 120;
@@ -623,11 +626,19 @@ export class PlanetStage {
     const sunDir = v3(snap.toSun).normalize();
     this.sun.position.copy(sunDir).multiplyScalar(40);
     this.ringMat.uniforms.sunDir.value.copy(sunDir);
-    this.glow.position.copy(view).multiplyScalar(-3.5);
+    this.glow.position.copy(look).multiplyScalar(-3.5);
     const basis = planetBasis(snap.north, snap.toEarth, snap.subLonDeg);
-    const x = v3(basis.x).multiplyScalar(-1);
-    const y = v3(basis.z);
-    const z = v3(basis.y);
+    // Planet sky views flip X so east/west match the sky. Earth is drawn in its
+    // geographic body frame so the pin, continents, and terminator stay aligned.
+    let x = v3(basis.x).multiplyScalar(-1);
+    let y = v3(basis.z);
+    let z = v3(basis.y);
+    if (earthView) {
+      const axes = earthFixedAxes(snap.date);
+      x = v3(axes.prime);
+      y = v3(axes.north);
+      z = v3(axes.east).multiplyScalar(-1);
+    }
     this.group.matrix.makeBasis(x, y, z);
     this.group.matrix.setPosition(0, 0, 0);
     this.group.matrixAutoUpdate = false;
@@ -656,7 +667,7 @@ export class PlanetStage {
     this.body.scale.set(1, polarScale, 1);
     this.atmosphere.scale.set(1, polarScale, 1);
     this.rings.visible = snap.id === "saturn";
-    if (isEarthSnapshot(snap)) {
+    if (earthView) {
       const local = earthMeshLocal(snap.earth.observerLatDeg, snap.earth.observerLonDeg);
       this.pin.position.set(local.x, local.y, local.z).multiplyScalar(1.02);
       const pinEqj = geographicToEqj(snap.date, snap.earth.observerLatDeg, snap.earth.observerLonDeg);
@@ -703,7 +714,7 @@ export class PlanetStage {
       if (rho > 1.35) {
         const projected = world.clone().project(this.camera);
         if (projected.z < 1) {
-          const mirror = viewAdjust.mirror;
+          const mirror = view.mirror;
           const lx = moonLabelX((projected.x * 0.5 + 0.5) * cssW, cssW, mirror);
           const ly = (-projected.y * 0.5 + 0.5) * cssH;
           const { leftPad, rightPad } = moonLabelPads(mode, mirror);
@@ -720,7 +731,7 @@ export class PlanetStage {
     for (let i = snap.moons.length; i < this.shadowRoot.children.length; i++) {
       this.shadowRoot.children[i]!.visible = false;
     }
-    this.renderer.domElement.classList.toggle("mirror-x", viewAdjust.mirror);
+    this.renderer.domElement.classList.toggle("mirror-x", view.mirror);
     this.renderer.render(this.scene, this.camera);
   }
 

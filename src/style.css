@@ -529,6 +529,24 @@ body[data-planet="saturn"] #dist-planet {
   position: relative;
   margin-left: auto;
 }
+.view-wrap[hidden] { display: none; }
+body[data-planet="earth"] .view-wrap { display: none; }
+#earth-season {
+  position: absolute;
+  left: 50%;
+  bottom: 172px;
+  transform: translateX(-50%);
+  margin: 0;
+  max-width: min(460px, 86vw);
+  color: rgba(214, 226, 236, 0.78);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  text-align: center;
+  pointer-events: none;
+  white-space: nowrap;
+  text-shadow: 0 1px 8px #000, 0 0 2px #000;
+}
+#earth-season[hidden] { display: none; }
 #view-btn {
   background: transparent;
   border: 1px solid var(--teal-edge);
@@ -690,6 +708,12 @@ body[data-planet="saturn"] #dist-planet {
 }
 
 @media (max-width: 860px) {
+  #earth-season {
+    bottom: auto;
+    top: 58%;
+    white-space: normal;
+    padding: 0 16px;
+  }
   body {
     background:
       radial-gradient(ellipse 72vw 40dvh at 50% 32dvh, rgba(44, 56, 156, 0.62) 0%, rgba(28, 58, 120, 0.5) 55%, rgba(10, 22, 52, 0.28) 78%, #000 90%);

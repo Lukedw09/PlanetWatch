@@ -15,6 +15,7 @@ import {
   lengthOf,
   makeObserver,
   norm,
+  planetSubsolarSurface,
   profile,
   projectSky,
   scale,
@@ -24,7 +25,7 @@ import {
   type PlanetSnapshot,
   type Vec3,
 } from "./ephemeris";
-import { earthFrontScreen, earthWiggle, isEarthSnapshot, type EarthWiggle } from "./earth";
+import { earthCompassSnapshot, earthWiggle, isEarthSnapshot, subsolarSurfaceDirection, type EarthWiggle } from "./earth";
 import { drawPlanetIcon } from "./icons";
 import { screenPoleAngle } from "./orient";
 import { terminatorShade, terminatorSoftness } from "./shade";
@@ -463,6 +464,7 @@ function paintGlobe(
   snap: PlanetSnapshot,
   pa = poleAngle(snap.north, snap.toEarth),
   sunAngle = snap.sunAngle,
+  mapEastRight = false,
 ): void {
   const subLat = (snap.subLatDeg * Math.PI) / 180;
   const sl = Math.sin(subLat);
@@ -505,7 +507,9 @@ function paintGlobe(
       const down = (y + 0.5) / size * 2 - 1;
       if (right * right + down * down > 1) continue;
       const north = -right * Math.sin(pa) - down * Math.cos(pa);
-      const east = -right * Math.cos(pa) + down * Math.sin(pa);
+      const east = mapEastRight
+        ? right * Math.cos(pa) - down * Math.sin(pa)
+        : -right * Math.cos(pa) + down * Math.sin(pa);
       const facing = Math.sqrt(Math.max(0, 1 - north * north - east * east));
       const lat = Math.asin(Math.max(-1, Math.min(1, north * pole.n + facing * pole.f)));
       const along = east * ref.e + north * ref.n + facing * ref.f;
@@ -518,7 +522,7 @@ function paintGlobe(
         parseInt(base.slice(4, 6), 16),
       ];
       if (pixels) rgb = sampleMap(pixels, lon, (lat * 180) / Math.PI);
-      const xr = right * rc - down * rs;
+      const xr = (mapEastRight ? -right : right) * rc - down * rs;
       const illum = xr * Math.sin(phi) + facing * Math.cos(phi);
       const shade = terminatorShade(illum, terminatorSoftness(snap.id));
       const o = (y * size + x) * 4;
@@ -569,16 +573,43 @@ export interface ScreenPoint {
 }
 
 /** Screen axes: +x right, +y down, celestial north up, east to the left. */
-export function poleScreen(paRad: number): { x: number; y: number } {
-  return { x: -Math.sin(paRad), y: -Math.cos(paRad) };
+export function poleScreen(paRad: number, mapEastRight = false): { x: number; y: number } {
+  return { x: (mapEastRight ? 1 : -1) * Math.sin(paRad), y: -Math.cos(paRad) };
+}
+
+/** Unit screen direction of a projected pole, using the same east convention as the axis line. */
+export function projectedPoleMarker(
+  north: Vec3,
+  toEarth: Vec3,
+  up: Vec3,
+  mapEastRight = false,
+): { x: number; y: number } {
+  const projected = projectCelestial(norm(north), skyAxes(up, toEarth), mapEastRight);
+  const length = Math.hypot(projected.x, projected.y);
+  if (length < 1e-8) return { x: 0, y: -1 };
+  return { x: projected.x / length, y: projected.y / length };
 }
 
 const CELESTIAL_NORTH: Vec3 = { x: 0, y: 0, z: 1 };
 
-/** Project a planet-frame unit vector into the celestial compass: east left, north up. */
-function projectCelestial(point: Vec3, axes: { east: Vec3; north: Vec3; front: Vec3 }): ScreenPoint {
+/** Project a planet-frame unit vector into the compass: sky view puts east left; Earth map view puts east right. */
+function projectCelestial(
+  point: Vec3,
+  axes: { east: Vec3; north: Vec3; front: Vec3 },
+  mapEastRight = false,
+): ScreenPoint {
   const sky = projectSky(point, axes);
-  return { x: -sky.east, y: -sky.north, front: sky.front };
+  return { x: (mapEastRight ? 1 : -1) * sky.east, y: -sky.north, front: sky.front };
+}
+
+/** Same compass projection the globe, axis, and subsolar dot use. */
+export function projectCompassPoint(
+  point: Vec3,
+  toEarth: Vec3,
+  up: Vec3,
+  mapEastRight = false,
+): ScreenPoint {
+  return projectCelestial(norm(point), skyAxes(up, toEarth), mapEastRight);
 }
 
 /**
@@ -601,6 +632,7 @@ export function diskOverlay(
   toEarth: Vec3,
   toSun: Vec3,
   up: Vec3 = CELESTIAL_NORTH,
+  mapEastRight = false,
 ): {
   pole: { x: number; y: number };
   equator: ScreenPoint[];
@@ -621,21 +653,20 @@ export function diskOverlay(
   for (let i = 0; i <= 96; i++) {
     const lon = -Math.PI + (i / 96) * Math.PI * 2;
     const p = add(scale(ref, Math.cos(lon)), scale(bit, Math.sin(lon)));
-    equator.push(projectCelestial(p, axes));
+    equator.push(projectCelestial(p, axes, mapEastRight));
   }
   const eq = centralMeridianEquator(pole, earth);
   const meridian: ScreenPoint[] = [];
   for (let i = 0; i <= 96; i++) {
     const lat = -Math.PI / 2 + (i / 96) * Math.PI;
     const p = add(scale(eq, Math.cos(lat)), scale(pole, Math.sin(lat)));
-    meridian.push(projectCelestial(p, axes));
+    meridian.push(projectCelestial(p, axes, mapEastRight));
   }
-  const polePa = screenPoleAngle(north, toEarth, up);
   return {
-    pole: poleScreen(polePa),
+    pole: projectedPoleMarker(north, toEarth, up, mapEastRight),
     equator,
     meridian,
-    subSolar: projectCelestial(norm(toSun), axes),
+    subSolar: projectCelestial(norm(toSun), axes, mapEastRight),
   };
 }
 
@@ -847,19 +878,55 @@ function drawDiskGuides(
   ctx.restore();
 }
 
+/** Geographic longitude and latitude painted at a compass screen point. `y` grows downward. */
+export function compassTextureGeographic(
+  snap: PlanetSnapshot,
+  pa: number,
+  mapEastRight: boolean,
+  x: number,
+  y: number,
+): { latDeg: number; lonDeg: number } | null {
+  if (x * x + y * y > 1) return null;
+  const subLat = (snap.subLatDeg * Math.PI) / 180;
+  const sl = Math.sin(subLat);
+  const cl = Math.cos(subLat);
+  const pole = { e: 0, n: cl, f: sl };
+  const refRaw = { e: 0, n: -cl * sl, f: 1 - sl * sl };
+  const refLen = Math.hypot(refRaw.e, refRaw.n, refRaw.f) || 1;
+  const ref = { e: refRaw.e / refLen, n: refRaw.n / refLen, f: refRaw.f / refLen };
+  const bit = {
+    e: pole.n * ref.f - pole.f * ref.n,
+    n: pole.f * ref.e - pole.e * ref.f,
+    f: pole.e * ref.n - pole.n * ref.e,
+  };
+  const north = -x * Math.sin(pa) - y * Math.cos(pa);
+  const east = mapEastRight ? x * Math.cos(pa) - y * Math.sin(pa) : -x * Math.cos(pa) + y * Math.sin(pa);
+  const facing = Math.sqrt(Math.max(0, 1 - north * north - east * east));
+  const latDeg = (Math.asin(Math.max(-1, Math.min(1, north * pole.n + facing * pole.f))) * 180) / Math.PI;
+  const along = east * ref.e + north * ref.n + facing * ref.f;
+  const across = east * bit.e + north * bit.n + facing * bit.f;
+  const textureLon = snap.subLonDeg + (Math.atan2(across, along) * 180) / Math.PI;
+  const geoLon = snap.id === "earth" ? textureLon - 180 : textureLon;
+  const lonDeg = ((((geoLon + 180) % 360) + 360) % 360) - 180;
+  return { latDeg, lonDeg };
+}
+
 function drawSubSolar(ctx: CanvasRenderingContext2D, globe: number, sun: ScreenPoint): void {
-  let x = sun.x * globe;
-  let y = sun.y * globe;
-  let alpha = 1;
-  if (sun.front <= 0.04) {
-    const h = Math.hypot(sun.x, sun.y) || 1;
-    x = (sun.x / h) * (globe - 3.2);
-    y = (sun.y / h) * (globe - 3.2);
-    alpha = 0.38;
-  }
+  if (sun.front <= 0) return;
+  const x = sun.x * globe;
+  const y = sun.y * globe;
   ctx.save();
-  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "#f6e57b";
   ctx.fillStyle = "#f6e57b";
+  ctx.lineWidth = 1.2;
+  ctx.lineCap = "round";
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * 4.2, y + Math.sin(a) * 4.2);
+    ctx.lineTo(x + Math.cos(a) * 6.4, y + Math.sin(a) * 6.4);
+    ctx.stroke();
+  }
   ctx.beginPath();
   ctx.arc(x, y, 3.5, 0, Math.PI * 2);
   ctx.fill();
@@ -871,6 +938,12 @@ export interface CompassView {
   mirror: boolean;
 }
 
+/** Surface direction of the subsolar point used for the compass yellow dot. */
+export function compassSubsolarDirection(snap: PlanetSnapshot): Vec3 {
+  if (isEarthSnapshot(snap)) return subsolarSurfaceDirection(snap.date);
+  return planetSubsolarSurface(snap.id, snap.date, snap.toSun).direction;
+}
+
 function paintCompass(
   ctx: CanvasRenderingContext2D,
   snap: PlanetSnapshot,
@@ -880,21 +953,34 @@ function paintCompass(
   maxRadius: number,
   view?: CompassView,
 ): void {
+  const framed = isEarthSnapshot(snap) ? earthCompassSnapshot(snap) : snap;
+  const mapEastRight = framed.id === "earth";
   const m = compassMetrics(half);
   const up = view?.up ?? CELESTIAL_NORTH;
-  const pa = screenPoleAngle(snap.north, snap.toEarth, up);
-  const sunAngle = screenPoleAngle(snap.toSun, snap.toEarth, up);
-  const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun, up);
+  const skyPa = screenPoleAngle(framed.north, framed.toEarth, up);
+  // Earth texture east is flipped for the map view, but the pole angle stays
+  // the projected pole angle so the texture matches the subsolar marker.
+  const pa = skyPa;
+  const sunAngle = mapEastRight
+    ? -screenPoleAngle(framed.toSun, framed.toEarth, up)
+    : screenPoleAngle(framed.toSun, framed.toEarth, up);
+  const overlay = diskOverlay(
+    framed.north,
+    framed.toEarth,
+    compassSubsolarDirection(framed),
+    up,
+    false,
+  );
   ctx.save();
   ctx.translate(cx, cy);
-  const mirrored = snap.id === "earth" ? !view?.mirror : !!view?.mirror;
+  const mirrored = !!view?.mirror;
   if (mirrored) ctx.scale(-1, 1);
   drawBezel(ctx, m);
-  if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "back");
-  paintGlobe(ctx, m.globe, snap, pa, sunAngle);
-  if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "front");
+  if (framed.id === "saturn") fillSaturnBand(ctx, m.globe, framed.subLatDeg, pa, maxRadius, "back");
+  paintGlobe(ctx, m.globe, framed, pa, sunAngle, mapEastRight);
+  if (framed.id === "saturn") fillSaturnBand(ctx, m.globe, framed.subLatDeg, pa, maxRadius, "front");
   drawDiskGuides(ctx, m.globe, overlay.equator, overlay.meridian);
-  const north = poleScreen(pa);
+  const north = overlay.pole;
   ctx.strokeStyle = "#a678ff";
   ctx.lineWidth = 3;
   ctx.lineCap = "butt";
@@ -907,21 +993,6 @@ function paintCompass(
   ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
   ctx.fill();
   drawSubSolar(ctx, m.globe, overlay.subSolar);
-  if (isEarthSnapshot(snap)) {
-    const pin = earthFrontScreen(
-      snap.date,
-      snap.earth.observerLatDeg,
-      snap.earth.observerLonDeg,
-      snap.toEarth,
-      snap.north,
-    );
-    if (pin.front > 0.02) {
-      ctx.fillStyle = "#fce4b4";
-      ctx.beginPath();
-      ctx.arc(pin.x * m.globe, -pin.y * m.globe, 3.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
   ctx.restore();
 }
 

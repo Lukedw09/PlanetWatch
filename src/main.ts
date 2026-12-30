@@ -2,15 +2,18 @@ import { leaderLine, placeExplainCard } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
 import { drawDial, drawMoonBar, drawOrbit, orbitDiagramLayout, poleAngle, saturnCenter, updateDistance } from "./diagrams";
 import {
+  earthSeasonCaption,
   earthSnapshot,
   earthTapKind,
   earthWiggle,
+  earthCompassCameraDirection,
   earthViewUp,
   formatApsisCountdown,
   formatDayLength,
   formatSubsolarLat,
   hitEarthDot,
   isEarthSnapshot,
+  showsViewPill,
   type EarthTapMemory,
 } from "./earth";
 import {
@@ -325,10 +328,10 @@ function setViewMirror(mirror: boolean): void {
 }
 
 function liveCompassView(snap: PlanetSnapshot): { up: { x: number; y: number; z: number }; mirror: boolean } {
-  if (snap.id === "earth") {
+  if (isEarthSnapshot(snap)) {
     return {
-      up: earthViewUp(snap.toEarth, snap.north, state.view.rollDeg),
-      mirror: state.view.mirror,
+      up: earthViewUp(earthCompassCameraDirection(snap.date, snap.toSun), snap.earth.eclipticNorth),
+      mirror: false,
     };
   }
   const zenith = zenithDirection(snap.date, observer());
@@ -336,6 +339,33 @@ function liveCompassView(snap: PlanetSnapshot): { up: { x: number; y: number; z:
     up: viewCameraUp(state.view, snap.toEarth, zenith, snap.north),
     mirror: state.view.mirror,
   };
+}
+
+function syncEarthChrome(snap: PlanetSnapshot): void {
+  const wrap = document.querySelector<HTMLElement>(".view-wrap");
+  const show = showsViewPill(snap.id);
+  if (wrap) wrap.hidden = !show;
+  if (!show) closeViewMenu();
+  if (canvas) {
+    canvas.setAttribute(
+      "aria-label",
+      snap.id === "earth"
+        ? "Earth centered on your location, with the day-night terminator and your location pin"
+        : "The selected planet as it looks from Earth right now",
+    );
+  }
+}
+
+function paintEarthSeason(snap: PlanetSnapshot): void {
+  const line = document.querySelector<HTMLElement>("#earth-season");
+  if (!line) return;
+  if (!isEarthSnapshot(snap)) {
+    line.hidden = true;
+    line.textContent = "";
+    return;
+  }
+  line.hidden = false;
+  setText(line, earthSeasonCaption(snap.date, snap.earth.observerLatDeg));
 }
 
 function buildMenu(): void {
@@ -455,7 +485,7 @@ let readoutKey = "";
 
 function mountReadout(snap: PlanetSnapshot): void {
   const key = `${snap.id}:${highlightRows(snap, state.zone).map((h) => h.id).join(",")}`;
-  if (key === readoutKey && $("#readout [data-live='altitude']")) return;
+  if (key === readoutKey && $("#readout [data-live='visibility']")) return;
   readoutKey = key;
   const open = explainId;
   const highlights = highlightRows(snap, state.zone).map((h) => row(h.id, h.k)).join("");
@@ -466,8 +496,6 @@ function mountReadout(snap: PlanetSnapshot): void {
   const stats =
     snap.id === "earth"
       ? `
-    ${row("altitude", "Altitude")}
-    ${row("distance", "Distance")}
     ${row("sundistance", "Sun distance")}
     ${row("rise", "Sunrise")}
     ${row("transit", "Solar noon")}
@@ -513,12 +541,10 @@ function mountReadout(snap: PlanetSnapshot): void {
 
 /** Numbers that move with the clock. Touches text nodes only. */
 function paintFast(snap: PlanetSnapshot): void {
-  if (!$("#readout [data-live='altitude']")) return;
+  if (!$("#readout [data-live='visibility']")) return;
   setLive("visibility", snap.badge);
-  setLive("altitude", formatAlt(snap.altitudeDeg));
   setLive("seeing", seeingSentence(state.see, snap, state.zone));
   if (isEarthSnapshot(snap)) {
-    setLive("distance", "0.00 AU", "0 km from you");
     const million = snap.earth.sunDistanceKm / 1e6;
     setLive("sundistance", `${snap.earth.sunDistanceAu.toFixed(3)} AU`, `${million.toFixed(1)} million km`);
     setLive("daylength", formatDayLength(snap.earth.dayLengthHours));
@@ -526,6 +552,7 @@ function paintFast(snap: PlanetSnapshot): void {
     setLive("axial", `${snap.earth.axialTiltDeg.toFixed(1)}°`, formatSubsolarLat(snap.earth.subsolar.latDeg));
     return;
   }
+  setLive("altitude", formatAlt(snap.altitudeDeg));
   setLive("azimuth", `${Math.round(snap.azimuthDeg)}° ${compass(snap.azimuthDeg)}`);
   setLive("magnitude", formatMag(snap.magnitude));
   setLive("diameter", `${snap.angularDiameterArcsec.toFixed(1)}″`);
@@ -722,6 +749,7 @@ function refreshDetail(force = false): void {
     document.body.dataset.planet = detail.id;
     document.body.dataset.moons = detail.moons.length > 0 ? "true" : "false";
     setSkyFinderVisible(detail.id !== "earth");
+    syncEarthChrome(detail);
     setLiveFavicon(detail);
     mountReadout(detail);
     paintSlow(detail);
@@ -793,7 +821,7 @@ function paintLeader(): void {
 function showExplain(id: string, value: string, source: HTMLElement): void {
   explainId = id;
   explainAnchor = source;
-  const copy = popupCopy(id, value, state.location.name, detail?.name ?? "The planet");
+  const copy = popupCopy(id, value, state.location.name, detail?.name ?? "The planet", detail?.id);
   $<HTMLElement>("#explain-kicker").textContent = copy.subtitle;
   $<HTMLElement>("#explain-title").textContent = copy.title;
   $<HTMLElement>("#explain-body").textContent = copy.body;
@@ -837,6 +865,7 @@ function frame(now: number): void {
     paintLabels();
     paintLive(pose);
     paintFast(pose);
+    paintEarthSeason(pose);
     if (pose.id !== "earth") skyFinder?.tick(pose);
     refreshDetail(false);
     frameFailures = 0;
@@ -1151,6 +1180,7 @@ function enterEarthView(): void {
   state.picked = true;
   earthTap = null;
   closeSignificantEvents(false);
+  closeViewMenu();
   refreshDetail(true);
 }
 
