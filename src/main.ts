@@ -599,7 +599,7 @@ function paintLive(snap: PlanetSnapshot): void {
   const moons = $<HTMLCanvasElement>("#moons-canvas");
   if (orbit.clientWidth > 0) drawOrbit(orbit, snap, state.location, { caption: mobile });
   if (dial.clientWidth > 0) drawDial(dial, snap, "compass", liveCompassView(snap));
-  if (moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap);
+  if (moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap, liveCompassView(snap));
   const copy = eventCopy(snap);
   const title = $<HTMLElement>("#event-title");
   const sub = $<HTMLElement>("#event-sub");
