@@ -49,24 +49,6 @@ function worldToLocal(p: Vec3, basis: Basis): THREE.Vector3 {
   return new THREE.Vector3(-a, c, b);
 }
 
-function makeGuideLine(points: number, opacity: number): THREE.Line {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(points * 3), 3));
-  const line = new THREE.Line(
-    geometry,
-    new THREE.LineBasicMaterial({
-      color: 0xd7e6f2,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    }),
-  );
-  line.visible = false;
-  line.renderOrder = 4;
-  line.frustumCulled = false;
-  return line;
-}
-
 function makeGlow(): THREE.Texture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -205,8 +187,6 @@ export class PlanetStage {
   private cloudMap: THREE.CanvasTexture | null = null;
   private cloudFailed = false;
   private readonly cloudOpacityUniform = { value: 0 };
-  private readonly axisLine: THREE.Line;
-  private readonly equatorLine: THREE.Line;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -398,10 +378,6 @@ export class PlanetStage {
     this.clouds.visible = false;
     this.clouds.renderOrder = 1;
     this.body.add(this.clouds);
-    this.axisLine = makeGuideLine(2, 0.34);
-    this.equatorLine = makeGuideLine(97, 0.2);
-    this.scene.add(this.axisLine);
-    this.scene.add(this.equatorLine);
     this.scene.add(this.group);
     this.scene.add(this.moonRoot);
     this.nightMapUniform.value = this.blank;
@@ -632,7 +608,7 @@ export class PlanetStage {
     const zenith = observer ? zenithDirection(snap.date, observer) : { x: 0, y: 0, z: 1 };
     const up =
       earthView
-        ? earthViewUp(snap.toEarth, snap.earth.eclipticNorth)
+        ? earthViewUp(snap.toEarth, snap.north)
         : viewCameraUp(view, snap.toEarth, zenith, snap.north);
     if (snap.id === "saturn") {
       const pa = screenPoleAngle(snap.north, snap.toEarth, up);
@@ -697,13 +673,10 @@ export class PlanetStage {
       const pinEqj = geographicToEqj(snap.date, snap.earth.observerLatDeg, snap.earth.observerLonDeg);
       this.pin.visible = dot(pinEqj, snap.toEarth) > 0.02;
       this.updateClouds(snap.date);
-      this.updateEarthGuides(snap.north);
     } else {
       this.pin.visible = false;
       this.clouds.visible = false;
       this.cloudOpacityUniform.value = 0;
-      this.axisLine.visible = false;
-      this.equatorLine.visible = false;
     }
     const radiusAu = p.radiusKm / AU_KM;
     this.ensureMoons(snap.moons.length);
@@ -760,27 +733,6 @@ export class PlanetStage {
     }
     this.renderer.domElement.classList.toggle("mirror-x", view.mirror);
     this.renderer.render(this.scene, this.camera);
-  }
-
-  private updateEarthGuides(north: Vec3): void {
-    const pole = v3(north).normalize();
-    const axis = this.axisLine.geometry.getAttribute("position") as THREE.BufferAttribute;
-    axis.setXYZ(0, -pole.x * 1.28, -pole.y * 1.28, -pole.z * 1.28);
-    axis.setXYZ(1, pole.x * 1.28, pole.y * 1.28, pole.z * 1.28);
-    axis.needsUpdate = true;
-    const ref = Math.abs(pole.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    const east = new THREE.Vector3().crossVectors(pole, ref).normalize();
-    const bit = new THREE.Vector3().crossVectors(pole, east).normalize();
-    const equator = this.equatorLine.geometry.getAttribute("position") as THREE.BufferAttribute;
-    for (let i = 0; i <= 96; i++) {
-      const t = (i / 96) * Math.PI * 2;
-      const c = Math.cos(t);
-      const s = Math.sin(t);
-      equator.setXYZ(i, (east.x * c + bit.x * s) * 1.01, (east.y * c + bit.y * s) * 1.01, (east.z * c + bit.z * s) * 1.01);
-    }
-    equator.needsUpdate = true;
-    this.axisLine.visible = true;
-    this.equatorLine.visible = true;
   }
 
   private updateClouds(date: Date): void {

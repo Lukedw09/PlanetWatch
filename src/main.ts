@@ -350,7 +350,7 @@ function syncEarthChrome(snap: PlanetSnapshot): void {
     canvas.setAttribute(
       "aria-label",
       snap.id === "earth"
-        ? "Earth from space, with axial tilt, the day-night terminator, and your location pin"
+        ? "Earth centered on your location, with the day-night terminator and your location pin"
         : "The selected planet as it looks from Earth right now",
     );
   }

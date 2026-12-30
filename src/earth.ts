@@ -157,6 +157,12 @@ export function subsolarPoint(date: Date): SubsolarPoint {
   return eqjToGeographic(date, earthToSun(date));
 }
 
+/** Surface direction of the subsolar point, from its geographic latitude and longitude. */
+export function subsolarSurfaceDirection(date: Date): Vec3 {
+  const sub = subsolarPoint(date);
+  return geographicToEqj(date, sub.latDeg, sub.lonDeg);
+}
+
 export function earthSunDistanceAu(date: Date): number {
   return HelioDistance(Body.Earth, date);
 }
@@ -264,14 +270,10 @@ export function earthAxisLeanDeg(date: Date): number {
 }
 
 /**
- * Side angle from the Earth–Sun line, in the ecliptic plane.
- * Wide enough that the terminator and the axis lean both read, while local
- * noon still places the observer well inside the disk rather than on the limb.
+ * Side angle from the Earth–Sun line for the season compass, in the ecliptic plane.
+ * The Sun stays on a fixed side so the axis lean reads clearly.
  */
 export const EARTH_CAMERA_SIDE_DEG = 32;
-
-/** Keep the camera off the poles so the axis lean and both limbs stay readable. */
-export const EARTH_CAMERA_ELEVATION_MAX_DEG = 72;
 
 function earthCameraAzimuth(date: Date, sunDir?: Vec3): Vec3 {
   const north = eclipticNorthEqj(date);
@@ -281,42 +283,21 @@ function earthCameraAzimuth(date: Date, sunDir?: Vec3): Vec3 {
   return norm(sunEq);
 }
 
-/**
- * Camera elevation above the ecliptic, degrees.
- * Solves for the tilt that puts the observer's latitude on the disk center,
- * then clamps so the poles and axis lean stay readable.
- * Northern observers look down from above the ecliptic; southern observers
- * look up from below. The result is continuous in latitude.
- */
-function earthCameraSide(date: Date, sunDir?: Vec3): Vec3 {
+/** Edge-on compass camera: in the ecliptic plane, 32° off the Sun, elevation 0. */
+export function earthCompassCameraDirection(date: Date, sunDir?: Vec3): Vec3 {
   const azimuth = earthCameraAzimuth(date, sunDir);
   return norm(rodrigues(azimuth, eclipticNorthEqj(date), (EARTH_CAMERA_SIDE_DEG * Math.PI) / 180));
 }
 
-export function earthCameraElevationDeg(date: Date, observerLatDeg: number, sunDir?: Vec3): number {
-  const edge = earthCompassCameraDirection(date, sunDir);
-  const leanDeg = (Math.asin(clamp(dot(edge, earthNorth(date)), -1, 1)) * 180) / Math.PI;
-  return clamp(observerLatDeg - leanDeg, -EARTH_CAMERA_ELEVATION_MAX_DEG, EARTH_CAMERA_ELEVATION_MAX_DEG);
-}
-
-/** Edge-on compass camera: in the ecliptic plane, 32° off the Sun, elevation 0. */
-export function earthCompassCameraDirection(date: Date, sunDir?: Vec3): Vec3 {
-  return earthCameraSide(date, sunDir);
-}
-
 /**
- * Main-globe camera: 32° off the Earth–Sun line, then elevated to the
- * observer's latitude so the pin sits near the middle of the disk.
- * The camera stays locked to the Sun; Earth spins underneath it.
+ * Main-globe camera: look straight at the observer so the pin stays centered.
+ * Latitude and longitude both face the camera; Earth north stays screen-up.
  */
-export function earthCameraDirection(date: Date, observerLatDeg: number, sunDir?: Vec3): Vec3 {
-  const side = earthCameraSide(date, sunDir);
-  const eclipticNorth = eclipticNorthEqj(date);
-  const elevation = (earthCameraElevationDeg(date, observerLatDeg, sunDir) * Math.PI) / 180;
-  return norm(add(scale(side, Math.cos(elevation)), scale(eclipticNorth, Math.sin(elevation))));
+export function earthCameraDirection(date: Date, observerLatDeg: number, observerLonDeg: number): Vec3 {
+  return geographicToEqj(date, observerLatDeg, observerLonDeg);
 }
 
-/** Snapshot framed for the fixed edge-on compass, independent of main-camera elevation. */
+/** Snapshot framed for the fixed edge-on compass, independent of the observer camera. */
 export function earthCompassSnapshot(snap: EarthSnapshot): EarthSnapshot {
   const toEarth = earthCompassCameraDirection(snap.date, snap.toSun);
   const subLonDeg = earthTextureSubLon(snap.date, toEarth);
@@ -335,10 +316,10 @@ export function earthCompassSnapshot(snap: EarthSnapshot): EarthSnapshot {
   };
 }
 
-/** Earth camera up: ecliptic north. View roll is ignored on this screen. */
-export function earthViewUp(toCamera: Vec3, eclipticNorth: Vec3, _rollDeg = 0): Vec3 {
+/** Project `pole` onto the sky plane with the given camera direction. View roll is ignored on Earth. */
+export function earthViewUp(toCamera: Vec3, pole: Vec3, _rollDeg = 0): Vec3 {
   const front = norm(toCamera);
-  let up = sub(norm(eclipticNorth), scale(front, dot(norm(eclipticNorth), front)));
+  let up = sub(norm(pole), scale(front, dot(norm(pole), front)));
   if (lengthOf(up) < 1e-8) up = sub({ x: 0, y: 0, z: 1 }, scale(front, front.z));
   return norm(up);
 }
@@ -448,7 +429,7 @@ export function earthSnapshot(
   const live = earthLive(date, observer, location);
   const north = earthFixedAxes(date).north;
   const toSun = earthToSun(date);
-  const toEarth = earthCameraDirection(date, location.lat, toSun);
+  const toEarth = earthCameraDirection(date, location.lat, location.lon);
   const subLonDeg = earthTextureSubLon(date, toEarth);
   const subLatDeg = (Math.asin(clamp(dot(norm(toEarth), north), -1, 1)) * 180) / Math.PI;
   const night = opts.night ? sunTimes(date, observer) : { sunrise: null, solarNoon: null, sunset: null };
@@ -464,7 +445,7 @@ export function earthSnapshot(
     phaseAngleDeg: 0,
     above: false,
     label: "Naked eye",
-    sunAngle: sunAngleOnSky(toEarth, toSun, live.eclipticNorth),
+    sunAngle: sunAngleOnSky(toEarth, toSun, north),
     subLatDeg,
     distanceAu: 0,
     distanceKm: 0,

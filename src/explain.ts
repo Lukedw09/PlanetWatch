@@ -18,7 +18,7 @@ function where(place: string): string {
 const EARTH_TEXTS = (place: string): Record<string, Explanation> => ({
   visibility: {
     title: "Visibility",
-    body: `You are standing on Earth at ${place}. This globe is the planet underfoot, drawn from space with its real axial tilt, so the local season is the lean of the axis toward or away from the Sun.`,
+    body: `You are standing on Earth at ${place}. This globe is the planet underfoot, centered on your location with north up. The day-night line and the Sun's path show local day and night.`,
   },
   sundistance: {
     title: "Sun distance",
@@ -42,11 +42,11 @@ const EARTH_TEXTS = (place: string): Record<string, Explanation> => ({
   },
   solaralt: {
     title: "Solar altitude",
-    body: `How high the Sun is above the horizon at ${place} right now. 0° is sunrise or sunset, 90° would be straight overhead, and a negative value means the Sun is down. The pin on the globe sits on your city as Earth spins through day and night.`,
+    body: `How high the Sun is above the horizon at ${place} right now. 0° is sunrise or sunset, 90° would be straight overhead, and a negative value means the Sun is down. The pin stays on your city while the terminator moves across the globe.`,
   },
   axial: {
     title: "Axial tilt",
-    body: `Earth's axis is tipped about 23.4° from the perpendicular to its orbit. The live subsolar latitude is where the Sun is overhead right now: near +23.4° at the June solstice and −23.4° at the December solstice. The globe shows that lean, with ecliptic north up, so the local season is visible.`,
+    body: `Earth's axis is tipped about 23.4° from the perpendicular to its orbit. The live subsolar latitude is where the Sun is overhead right now: near +23.4° at the June solstice and −23.4° at the December solstice. The compass shows that lean edge-on, with ecliptic north up, so the local season is visible.`,
   },
 });
 

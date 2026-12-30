@@ -416,25 +416,53 @@ export function saturnRingTilt(date: Date): { deg: number; face: "north" | "sout
   return { deg, face };
 }
 
+/** IAU body frame: north pole, prime meridian, and east, from RotationAxis. */
+export function planetBodyAxes(id: ViewId, date: Date): { north: Vec3; prime: Vec3; east: Vec3 } {
+  const axis = RotationAxis(profile(id).body, date);
+  const ra = axis.ra * 15 * (Math.PI / 180);
+  const dec = axis.dec * (Math.PI / 180);
+  const spin = axis.spin * (Math.PI / 180);
+  const north = norm({
+    x: Math.cos(dec) * Math.cos(ra),
+    y: Math.cos(dec) * Math.sin(ra),
+    z: Math.sin(dec),
+  });
+  const node = { x: -Math.sin(ra), y: Math.cos(ra), z: 0 };
+  const prime = norm(rodrigues(node, north, spin));
+  const east = norm(cross(north, prime));
+  return { north, prime, east };
+}
+
 /**
  * IAU sub-Earth longitude (degrees) from RotationAxis spin.
  * Used to turn Mars, Mercury, and the ice giants. Jupiter uses System II instead.
  */
 export function iauSubEarthLongitude(id: ViewId, date: Date, toEarth: Vec3): number {
-  const axis = RotationAxis(profile(id).body, date);
-  const ra = axis.ra * 15 * (Math.PI / 180);
-  const dec = axis.dec * (Math.PI / 180);
-  const W = axis.spin * (Math.PI / 180);
-  const north = {
-    x: Math.cos(dec) * Math.cos(ra),
-    y: Math.cos(dec) * Math.sin(ra),
-    z: Math.sin(dec),
-  };
-  const node = { x: -Math.sin(ra), y: Math.cos(ra), z: 0 };
-  const xAxis = rodrigues(node, north, W);
-  const yAxis = cross(north, xAxis);
-  const lon = Math.atan2(dot(toEarth, yAxis), dot(toEarth, xAxis));
+  const { prime, east } = planetBodyAxes(id, date);
+  const lon = Math.atan2(dot(toEarth, east), dot(toEarth, prime));
   return norm360((lon * 180) / Math.PI);
+}
+
+/**
+ * Subsolar point on a planet's surface, from its pole and prime meridian.
+ * The surface normal at that point is the direction toward the Sun.
+ */
+export function planetSubsolarSurface(
+  id: ViewId,
+  date: Date,
+  toSun: Vec3,
+): { latDeg: number; lonDeg: number; direction: Vec3 } {
+  const { north, prime, east } = planetBodyAxes(id, date);
+  const sun = norm(toSun);
+  const latDeg = (Math.asin(clamp(dot(sun, north), -1, 1)) * 180) / Math.PI;
+  const lonDeg = (Math.atan2(dot(sun, east), dot(sun, prime)) * 180) / Math.PI;
+  const lat = (latDeg * Math.PI) / 180;
+  const lon = (lonDeg * Math.PI) / 180;
+  const cl = Math.cos(lat);
+  const direction = norm(
+    add(add(scale(prime, cl * Math.cos(lon)), scale(east, cl * Math.sin(lon))), scale(north, Math.sin(lat))),
+  );
+  return { latDeg, lonDeg, direction };
 }
 
 const GALILEAN = [
