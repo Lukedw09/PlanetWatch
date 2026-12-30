@@ -652,6 +652,9 @@ export class PlanetStage {
     atmos.uniforms.strength.value =
       snap.id === "venus" ? 0.34 : snap.id === "mercury" ? 0.05 : snap.id === "mars" ? 0.1 : snap.id === "earth" ? 0.28 : 0.16;
     this.bodyMat.needsUpdate = true;
+    const polarScale = p.polarRadiusKm / p.radiusKm;
+    this.body.scale.set(1, polarScale, 1);
+    this.atmosphere.scale.set(1, polarScale, 1);
     this.rings.visible = snap.id === "saturn";
     if (isEarthSnapshot(snap)) {
       const local = earthMeshLocal(snap.earth.observerLatDeg, snap.earth.observerLonDeg);
@@ -684,7 +687,11 @@ export class PlanetStage {
           { x: moon.shadow.x / radiusAu, y: moon.shadow.y / radiusAu, z: moon.shadow.z / radiusAu },
           basis,
         );
-        local.normalize().multiplyScalar(1.02);
+        const polarScale = p.polarRadiusKm / p.radiusKm;
+        local.y /= polarScale;
+        local.normalize();
+        local.y *= polarScale;
+        local.multiplyScalar(1.02);
         shadow.position.copy(local);
         shadow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), local.clone().normalize());
         shadow.scale.setScalar((moon.radiusKm / p.radiusKm) * 1.25);

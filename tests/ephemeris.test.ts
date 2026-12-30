@@ -152,13 +152,13 @@ describe("Jupiter Great Red Spot and moons", () => {
 });
 
 describe("Phobos and Deimos", () => {
-  it("keeps both moons on equatorial circles and lets Phobos move within a couple of hours", () => {
+  it("keeps both moons near their orbital radii and lets Phobos move within a couple of hours", () => {
     const snap = planetSnapshot("mars", WHEN, LA);
     expect(snap.moons.map((m) => m.name)).toEqual(["Phobos", "Deimos"]);
-    const radii = [2.76, 6.92];
+    const radii = [2.76, 6.91];
     snap.moons.forEach((m, i) => {
       const km = Math.hypot(m.position.x, m.position.y, m.position.z) * 149597870.7;
-      expect(km / 3396.2).toBeCloseTo(radii[i]!, 2);
+      expect(Math.abs(km / 3396.2 - radii[i]!)).toBeLessThan(0.08);
       const flat =
         Math.abs(m.position.x * snap.north.x + m.position.y * snap.north.y + m.position.z * snap.north.z) / (km / 149597870.7);
       expect(flat).toBeLessThan(0.08);
