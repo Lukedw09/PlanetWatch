@@ -1,7 +1,7 @@
-import type { PlanetId, QuickLook } from "./ephemeris";
+import type { QuickLook, ViewId } from "./ephemeris";
 import { lambertMu, phaseAngleFromFraction, terminatorShade, terminatorSoftness } from "./shade";
 
-const BODY: Record<PlanetId, string> = {
+const BODY: Record<ViewId, string> = {
   mercury: "#b7b4ae",
   venus: "#f0d7ae",
   mars: "#c4633a",
@@ -9,9 +9,10 @@ const BODY: Record<PlanetId, string> = {
   saturn: "#ecd3a4",
   uranus: "#c5ece8",
   neptune: "#3d6fbf",
+  earth: "#3d7ec4",
 };
 
-function bands(ctx: CanvasRenderingContext2D, id: PlanetId, r: number): void {
+function bands(ctx: CanvasRenderingContext2D, id: ViewId, r: number): void {
   if (id === "jupiter") {
     const stripes: [number, string][] = [
       [-0.72, "#8a6248"],
@@ -55,6 +56,20 @@ function bands(ctx: CanvasRenderingContext2D, id: PlanetId, r: number): void {
   }
   ctx.fillStyle = BODY[id];
   ctx.fillRect(-r, -r, r * 2, r * 2);
+  if (id === "earth") {
+    ctx.fillStyle = "#2f8a4a";
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.18, -r * 0.08, r * 0.42, r * 0.28, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#d8c49a";
+    ctx.beginPath();
+    ctx.ellipse(r * 0.28, r * 0.12, r * 0.22, r * 0.16, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f2f4f6";
+    ctx.fillRect(-r, -r, r * 2, r * 0.18);
+    ctx.fillRect(-r, r * 0.78, r * 2, r * 0.22);
+    return;
+  }
   if (id === "venus") {
     ctx.fillStyle = "rgba(255,255,255,0.18)";
     ctx.fillRect(-r, -r * 0.2, r * 2, r * 0.12);

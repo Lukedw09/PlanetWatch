@@ -9,6 +9,7 @@ import type { PlanetId } from "../src/ephemeris";
 
 const PLANETS: PlanetId[] = ["mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune"];
 
+
 const SOFTNESS: Record<PlanetId, { min: number; max: number }> = {
   mercury: { min: 0.04, max: 0.06 },
   venus: { min: 0.18, max: 0.22 },

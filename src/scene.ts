@@ -6,10 +6,11 @@ import {
   planetBasis,
   profile,
   type Basis,
-  type PlanetId,
   type PlanetSnapshot,
   type Vec3,
+  type ViewId,
 } from "./ephemeris";
+import { earthMeshSubLon, geographicToEqj, isEarthSnapshot } from "./earth";
 import {
   SATURN_RING_OUTER,
   moonLabelPads,
@@ -62,7 +63,7 @@ function makeGlow(): THREE.Texture {
 const RING_INNER = 1.15;
 const RING_OUTER = SATURN_RING_OUTER;
 
-const RIM: Record<PlanetId, string> = {
+const RIM: Record<ViewId, string> = {
   mercury: "#d5d0c8",
   venus: "#ffe6b0",
   mars: "#f0a070",
@@ -70,6 +71,7 @@ const RIM: Record<PlanetId, string> = {
   saturn: "#f6e0b8",
   uranus: "#d8fff6",
   neptune: "#9ec8ff",
+  earth: "#8ec8ff",
 };
 
 function ringMaterial(fallback: THREE.Texture): THREE.ShaderMaterial {
@@ -154,9 +156,10 @@ export class PlanetStage {
   private readonly shadowRoot = new THREE.Group();
   private readonly sun: THREE.DirectionalLight;
   private readonly glow: THREE.Sprite;
-  private readonly textures = new Map<PlanetId, THREE.CanvasTexture>();
-  private readonly photos = new Map<PlanetId, THREE.Texture>();
-  private readonly bumps = new Map<PlanetId, THREE.Texture>();
+  private readonly textures = new Map<ViewId, THREE.CanvasTexture>();
+  private readonly photos = new Map<ViewId, THREE.Texture>();
+  private readonly bumps = new Map<ViewId, THREE.Texture>();
+  private nightMap: THREE.Texture | null = null;
   private readonly moonPhotos = new Map<string, THREE.Texture>();
   private readonly moonBumps = new Map<string, THREE.Texture>();
   private readonly loading = new Set<string>();
@@ -170,6 +173,9 @@ export class PlanetStage {
   private readonly sunLocalUniform = { value: new THREE.Vector3(1, 0, 0) };
   private readonly ringShadowUniform = { value: 0 };
   private readonly ringMapUniform = { value: null as THREE.Texture | null };
+  private readonly nightMapUniform = { value: null as THREE.Texture | null };
+  private readonly hasNightUniform = { value: 0 };
+  private readonly pin: THREE.Mesh;
   private atmosphere: THREE.Mesh;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -223,10 +229,12 @@ export class PlanetStage {
       shader.uniforms.uRingMap = this.ringMapUniform;
       this.bodyMat.userData.shader = shader;
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;")
-        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLocalPos = position;");
+        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vEarthUv;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLocalPos = position;\nvEarthUv = uv;");
+      shader.uniforms.uNightMap = this.nightMapUniform;
+      shader.uniforms.uHasNight = this.hasNightUniform;
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;\nuniform float uLimb;\nuniform float uTwilight;\nuniform vec3 uSunLocal;\nuniform float uRingShadow;\nuniform sampler2D uRingMap;")
+        .replace("#include <common>", "#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vEarthUv;\nuniform float uLimb;\nuniform float uTwilight;\nuniform vec3 uSunLocal;\nuniform float uRingShadow;\nuniform sampler2D uRingMap;\nuniform sampler2D uNightMap;\nuniform float uHasNight;")
         .replace(
           "vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;",
           `vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
@@ -246,6 +254,11 @@ export class PlanetStage {
              }
              float missing = max(0.0, shade - max(muL, 0.0));
              outgoingLight += diffuseColor.rgb * missing * ${TWILIGHT_FILL.toFixed(4)};
+             if (uHasNight > 0.5) {
+               vec3 lights = texture2D(uNightMap, vEarthUv).rgb;
+               float night = 1.0 - smoothstep(-0.12, 0.08, muL);
+               outgoingLight += lights * night * 1.35;
+             }
            }
            float mu = saturate(dot(normalize(normal), normalize(geometryViewDir)));
            outgoingLight *= mix(0.72, 1.0, pow(mu, uLimb));
@@ -309,11 +322,18 @@ export class PlanetStage {
     this.rings.renderOrder = 1;
     this.group.add(this.rings);
     this.group.add(this.shadowRoot);
+    this.pin = new THREE.Mesh(
+      new THREE.SphereGeometry(0.028, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfce4b4 }),
+    );
+    this.pin.visible = false;
+    this.group.add(this.pin);
     this.scene.add(this.group);
     this.scene.add(this.moonRoot);
+    this.nightMapUniform.value = this.blank;
   }
 
-  private texture(id: PlanetId): THREE.CanvasTexture {
+  private texture(id: ViewId): THREE.CanvasTexture {
     const cached = this.textures.get(id);
     if (cached) return cached;
     const tex = new THREE.CanvasTexture(planetTexture(id));
@@ -334,7 +354,7 @@ export class PlanetStage {
     tex.needsUpdate = true;
   }
 
-  private requestMaps(id: PlanetId): void {
+  private requestMaps(id: ViewId): void {
     const colorKey = `color:${id}`;
     if (!this.photos.has(id) && !this.loading.has(colorKey)) {
       this.loading.add(colorKey);
@@ -342,6 +362,8 @@ export class PlanetStage {
         `/textures/${id}.jpg`,
         (tex) => {
           this.prep(tex, true);
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
           this.photos.set(id, tex);
         },
         undefined,
@@ -362,6 +384,23 @@ export class PlanetStage {
         undefined,
         () => {
           this.loading.delete(key);
+        },
+      );
+    }
+    if (id === "earth" && !this.nightMap && !this.loading.has("earth-night")) {
+      this.loading.add("earth-night");
+      this.loader.load(
+        "/textures/earth_night.jpg",
+        (tex) => {
+          this.prep(tex, true);
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          this.nightMap = tex;
+          this.nightMapUniform.value = tex;
+        },
+        undefined,
+        () => {
+          this.loading.delete("earth-night");
         },
       );
     }
@@ -461,7 +500,8 @@ export class PlanetStage {
   }
 
   /** Color and bump files for the planet on screen. Other moons stay unloaded. */
-  private requestMoonMaps(planet: PlanetId): void {
+  private requestMoonMaps(planet: ViewId): void {
+    if (planet === "earth") return;
     for (const spec of moonTexturesForPlanet(planet)) {
       this.requestMoonFile(spec.name, spec.url, false);
       if (spec.bumpUrl) this.requestMoonFile(spec.name, spec.bumpUrl, true);
@@ -512,6 +552,7 @@ export class PlanetStage {
     const angScale = Math.min(1.32, Math.max(0.74, Math.sqrt(snap.angularDiameterArcsec / p.refArcsec)));
     const framePx = mode === "mobile" ? cssH : Math.min(cssW, cssH);
     let bodyPx = framePx * (mode === "mobile" ? 0.38 : 0.22) * angScale;
+    if (snap.id === "earth") bodyPx = framePx * (mode === "mobile" ? 0.4 : 0.26);
     const zenith = observer ? zenithDirection(snap.date, observer) : { x: 0, y: 0, z: 1 };
     const up = viewCameraUp(viewAdjust, snap.toEarth, zenith, snap.north);
     if (snap.id === "saturn") {
@@ -531,7 +572,8 @@ export class PlanetStage {
     this.sun.position.copy(sunDir).multiplyScalar(40);
     this.ringMat.uniforms.sunDir.value.copy(sunDir);
     this.glow.position.copy(view).multiplyScalar(-3.5);
-    const basis = planetBasis(snap.north, snap.toEarth, snap.subLonDeg);
+    const subLon = snap.id === "earth" ? earthMeshSubLon(snap.subLonDeg) : snap.subLonDeg;
+    const basis = planetBasis(snap.north, snap.toEarth, subLon);
     const x = v3(basis.x).multiplyScalar(-1);
     const y = v3(basis.z);
     const z = v3(basis.y);
@@ -544,10 +586,12 @@ export class PlanetStage {
     this.bodyMat.map = this.photos.get(snap.id) ?? this.texture(snap.id);
     this.bodyMat.bumpMap = this.bumps.get(snap.id) ?? null;
     this.bodyMat.bumpScale = snap.id === "mars" ? 0.07 : snap.id === "mercury" ? 0.14 : 0;
-    this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.88 : snap.id === "venus" ? 0.78 : 0.66;
+    this.bodyMat.roughness = snap.id === "mercury" || snap.id === "mars" ? 0.88 : snap.id === "venus" ? 0.78 : snap.id === "earth" ? 0.72 : 0.66;
     this.limbUniform.value = snap.id === "mercury" ? 0.35 : snap.id === "mars" ? 0.45 : 0.55;
     this.twilightUniform.value = terminatorSoftness(snap.id);
     this.ringShadowUniform.value = snap.id === "saturn" ? 1 : 0;
+    this.hasNightUniform.value = snap.id === "earth" && this.nightMap ? 1 : 0;
+    if (this.nightMap) this.nightMapUniform.value = this.nightMap;
     const sunLocal = sunDir.clone().transformDirection(this.group.matrixWorld.clone().invert());
     this.sunLocalUniform.value.copy(sunLocal);
     this.ringMat.uniforms.sunLocal.value.copy(sunLocal);
@@ -555,9 +599,18 @@ export class PlanetStage {
     (atmos.uniforms.glow.value as THREE.Color).set(RIM[snap.id]);
     (atmos.uniforms.sunDir.value as THREE.Vector3).copy(sunDir);
     atmos.uniforms.strength.value =
-      snap.id === "venus" ? 0.34 : snap.id === "mercury" ? 0.05 : snap.id === "mars" ? 0.1 : 0.16;
+      snap.id === "venus" ? 0.34 : snap.id === "mercury" ? 0.05 : snap.id === "mars" ? 0.1 : snap.id === "earth" ? 0.28 : 0.16;
     this.bodyMat.needsUpdate = true;
     this.rings.visible = snap.id === "saturn";
+    if (isEarthSnapshot(snap)) {
+      const pinEqj = geographicToEqj(snap.date, snap.earth.observerLatDeg, snap.earth.observerLonDeg);
+      const local = worldToLocal(pinEqj, basis);
+      local.normalize().multiplyScalar(1.035);
+      this.pin.position.copy(local);
+      this.pin.visible = dot(pinEqj, snap.toEarth) > -0.04;
+    } else {
+      this.pin.visible = false;
+    }
     const radiusAu = p.radiusKm / AU_KM;
     this.ensureMoons(snap.moons.length);
     this.labels.length = 0;

@@ -36,6 +36,9 @@ export type PlanetId =
   | "uranus"
   | "neptune";
 
+/** On-screen body: the seven menu planets, plus the Earth Easter egg. */
+export type ViewId = PlanetId | "earth";
+
 export type SeeLevel = "eye" | "bino" | "scope";
 export type ViewLabel = "Naked eye" | "Binoculars" | "Telescope" | "Near Sun";
 
@@ -61,7 +64,7 @@ export interface Basis {
 }
 
 export interface PlanetProfile {
-  id: PlanetId;
+  id: ViewId;
   name: string;
   body: Body;
   radiusKm: number;
@@ -74,7 +77,26 @@ export interface PlanetProfile {
   color: string;
 }
 
-export const PLANETS: readonly PlanetProfile[] = [
+/** Mean obliquity. The live globe uses RotationAxis; this is the readout value. */
+export const EARTH_AXIAL_TILT_DEG = 23.44;
+export const EARTH_RADIUS_KM = 6371;
+/** Perihelion-to-aphelion span used by the Earth–Sun distance bar. */
+export const EARTH_SUN_MIN_AU = 0.983;
+export const EARTH_SUN_MAX_AU = 1.017;
+
+export const EARTH_PROFILE: PlanetProfile = {
+  id: "earth",
+  name: "Earth",
+  body: Body.Earth,
+  radiusKm: EARTH_RADIUS_KM,
+  minAu: EARTH_SUN_MIN_AU,
+  maxAu: EARTH_SUN_MAX_AU,
+  kind: "inner",
+  refArcsec: 1800,
+  color: "#6aa6e0",
+};
+
+export const PLANETS: readonly (PlanetProfile & { id: PlanetId })[] = [
   { id: "mercury", name: "Mercury", body: Body.Mercury, radiusKm: 2439.7, minAu: 0.46, maxAu: 1.48, kind: "inner", refArcsec: 8, color: "#c5c1b8" },
   { id: "venus", name: "Venus", body: Body.Venus, radiusKm: 6051.8, minAu: 0.26, maxAu: 1.74, kind: "inner", refArcsec: 25, color: "#f3e2b8" },
   { id: "mars", name: "Mars", body: Body.Mars, radiusKm: 3396.2, minAu: 0.36, maxAu: 2.7, kind: "outer", refArcsec: 12, color: "#c4633a" },
@@ -83,6 +105,14 @@ export const PLANETS: readonly PlanetProfile[] = [
   { id: "uranus", name: "Uranus", body: Body.Uranus, radiusKm: 25559, minAu: 17.0, maxAu: 21.2, kind: "outer", refArcsec: 3.7, color: "#c5ece8" },
   { id: "neptune", name: "Neptune", body: Body.Neptune, radiusKm: 24764, minAu: 28.7, maxAu: 31.4, kind: "outer", refArcsec: 2.3, color: "#3d6fbf" },
 ] as const;
+
+export function isPlanetId(id: string): id is PlanetId {
+  return PLANETS.some((planet) => planet.id === id);
+}
+
+export function isEarthView(id: string): id is "earth" {
+  return id === "earth";
+}
 
 export const SATURN_RING_OUTER_KM = 136775;
 
@@ -125,7 +155,7 @@ export interface MoonEvent {
 }
 
 export interface QuickLook {
-  id: PlanetId;
+  id: ViewId;
   name: string;
   altitudeDeg: number;
   azimuthDeg: number;
@@ -142,6 +172,7 @@ export interface QuickLook {
 }
 
 export interface PlanetSnapshot extends QuickLook {
+  id: ViewId;
   date: Date;
   distanceAu: number;
   distanceKm: number;
@@ -179,7 +210,8 @@ export interface PlanetSnapshot extends QuickLook {
   badge: string;
 }
 
-export function profile(id: PlanetId): PlanetProfile {
+export function profile(id: ViewId): PlanetProfile {
+  if (id === "earth") return EARTH_PROFILE;
   const found = PLANETS.find((p) => p.id === id);
   if (!found) throw new Error(`Unknown planet ${id}`);
   return found;
@@ -380,7 +412,7 @@ export function saturnRingTilt(date: Date): { deg: number; face: "north" | "sout
  * IAU sub-Earth longitude (degrees) from RotationAxis spin.
  * Used to turn Mars, Mercury, and the ice giants. Jupiter uses System II instead.
  */
-export function iauSubEarthLongitude(id: PlanetId, date: Date, toEarth: Vec3): number {
+export function iauSubEarthLongitude(id: ViewId, date: Date, toEarth: Vec3): number {
   const axis = RotationAxis(profile(id).body, date);
   const ra = axis.ra * 15 * (Math.PI / 180);
   const dec = axis.dec * (Math.PI / 180);
@@ -841,7 +873,7 @@ function pickBestPlanetTonight(date: Date, observer: Observer): PlanetId {
     const height = Math.max(0, Math.min(maxAlt, 55));
     const bright = Math.max(0, 4 - illum.mag) * 6;
     const score = height + bright;
-    if (!best || score > best.score) best = { id: p.id, score };
+    if (!best || score > best.score) best = { id: p.id as PlanetId, score };
   }
   return best?.id ?? "jupiter";
 }

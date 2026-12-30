@@ -1,6 +1,16 @@
 import { leaderLine, placeExplainCard } from "./callout";
 import { seeingSentence, highlightRows } from "./copy";
-import { drawDial, drawMoonBar, drawOrbit, poleAngle, saturnCenter, updateDistance } from "./diagrams";
+import { drawDial, drawMoonBar, drawOrbit, orbitDiagramLayout, poleAngle, saturnCenter, updateDistance } from "./diagrams";
+import {
+  earthSnapshot,
+  earthTapKind,
+  earthWiggle,
+  formatDayLength,
+  formatSubsolarLat,
+  hitEarthDot,
+  isEarthSnapshot,
+  type EarthTapMemory,
+} from "./earth";
 import {
   DEFAULT_LOCATION,
   PLANETS,
@@ -10,6 +20,7 @@ import {
   formatLightTime,
   formatMag,
   formatWhen,
+  isPlanetId,
   lightTimeSeconds,
   makeObserver,
   planetSnapshot,
@@ -18,6 +29,7 @@ import {
   type PlanetId,
   type PlanetSnapshot,
   type SeeLevel,
+  type ViewId,
 } from "./ephemeris";
 import { listSignificantEvents } from "./events";
 import { popupCopy } from "./explain";
@@ -59,7 +71,7 @@ function deviceStorage(): Pick<Storage, "getItem" | "setItem"> | null {
 const initialLocation = readStoredLocation(deviceStorage());
 const initialView = loadStoredView();
 const state = {
-  planet: "jupiter" as PlanetId,
+  planet: "jupiter" as ViewId,
   offsetMs: 0,
   playing: false,
   reverse: false,
@@ -84,6 +96,29 @@ let weatherAbort: AbortController | null = null;
 let weatherEpoch = 0;
 let frameFailures = 0;
 let skyFinder: { tick: (snap: PlanetSnapshot) => void; close: () => void } | null = null;
+let earthTap: EarthTapMemory | null = null;
+let earthWiggleStart = -1;
+let lastOrbitSnap: PlanetSnapshot | null = null;
+
+function reducedMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+}
+
+function currentSnapshot(opts: { events?: boolean; night?: boolean } = {}): PlanetSnapshot {
+  if (state.planet === "earth") return earthSnapshot(simDate(), observer(), state.location, { night: opts.night });
+  return planetSnapshot(state.planet, simDate(), observer(), opts);
+}
+
+function currentWiggle() {
+  if (earthWiggleStart < 0) return earthWiggle(-1, true);
+  return earthWiggle(performance.now() - earthWiggleStart, reducedMotion());
+}
+
+function setSkyFinderVisible(visible: boolean): void {
+  const nav = document.querySelector<HTMLElement>(".sky-find-nav");
+  if (nav) nav.hidden = !visible;
+  if (!visible) skyFinder?.close();
+}
 
 function setStatus(text: string | null): void {
   const status = document.querySelector<HTMLElement>("#status");
@@ -233,7 +268,7 @@ function paintSignificantEvents(): void {
   const from = simDate();
   const start = formatWhen(from, state.zone);
   range.textContent = `${detail?.name ?? "Planet"} · next 7 days from ${start?.local ?? "now"} · ${state.location.name}`;
-  const events = listSignificantEvents(state.planet, from, observer());
+  const events = isPlanetId(state.planet) ? listSignificantEvents(state.planet, from, observer()) : [];
   list.replaceChildren();
   for (const event of events) {
     const when = formatWhen(event.time, state.zone);
@@ -322,6 +357,7 @@ function buildMenu(): void {
       const id = btn.dataset.planet as PlanetId;
       state.planet = id;
       state.picked = true;
+      earthTap = null;
       closeMenu();
       refreshDetail(true);
     });
@@ -415,17 +451,24 @@ function mountReadout(snap: PlanetSnapshot): void {
   readoutKey = key;
   const open = explainId;
   const highlights = highlightRows(snap, state.zone).map((h) => row(h.id, h.k)).join("");
-  $("#readout").innerHTML = `
-    <h2>${esc(snap.name)}</h2>
-    <div class="row"><div class="k">Visibility</div><div class="vis-line"><button type="button" class="v" data-id="visibility" data-value=""><span class="badge" data-live="visibility"></span></button><button type="button" class="events-pill" id="events-open" aria-haspopup="dialog" aria-expanded="false" aria-controls="events-panel">Significant Events</button></div></div>
-    <p class="cloud-line" data-live="cloud"></p>
-    <div class="k">What you'll see</div>
-    <div class="see-toggle" role="group" aria-label="What you'll see">
-      <button type="button" data-see="eye" aria-pressed="${state.see === "eye"}">Naked eye</button>
-      <button type="button" data-see="bino" aria-pressed="${state.see === "bino"}">Binoculars</button>
-      <button type="button" data-see="scope" aria-pressed="${state.see === "scope"}">Telescope</button>
-    </div>
-    <p class="see-text" data-live="seeing"></p>
+  const eventsPill =
+    snap.id === "earth"
+      ? ""
+      : `<button type="button" class="events-pill" id="events-open" aria-haspopup="dialog" aria-expanded="false" aria-controls="events-panel">Significant Events</button>`;
+  const stats =
+    snap.id === "earth"
+      ? `
+    ${row("altitude", "Altitude")}
+    ${row("distance", "Distance")}
+    ${row("sundistance", "Sun distance")}
+    ${row("rise", "Sunrise")}
+    ${row("transit", "Solar noon")}
+    ${row("set", "Sunset")}
+    ${row("daylength", "Day length")}
+    ${row("solaralt", "Solar altitude")}
+    ${row("axial", "Axial tilt")}
+  `
+      : `
     ${row("altitude", "Altitude")}
     ${row("azimuth", "Azimuth")}
     ${row("rise", "Rise")}
@@ -441,6 +484,19 @@ function mountReadout(snap: PlanetSnapshot): void {
     ${row("elongation", "Elongation")}
     ${highlights}
   `;
+  $("#readout").innerHTML = `
+    <h2>${esc(snap.name)}</h2>
+    <div class="row"><div class="k">Visibility</div><div class="vis-line"><button type="button" class="v" data-id="visibility" data-value=""><span class="badge" data-live="visibility"></span></button>${eventsPill}</div></div>
+    <p class="cloud-line" data-live="cloud"></p>
+    <div class="k">What you'll see</div>
+    <div class="see-toggle" role="group" aria-label="What you'll see">
+      <button type="button" data-see="eye" aria-pressed="${state.see === "eye"}">Naked eye</button>
+      <button type="button" data-see="bino" aria-pressed="${state.see === "bino"}">Binoculars</button>
+      <button type="button" data-see="scope" aria-pressed="${state.see === "scope"}">Telescope</button>
+    </div>
+    <p class="see-text" data-live="seeing"></p>
+    ${stats}
+  `;
   if (!open) return;
   const again = document.querySelector<HTMLButtonElement>(`#readout button[data-id="${open}"]`);
   if (again) explainAnchor = again;
@@ -452,6 +508,16 @@ function paintFast(snap: PlanetSnapshot): void {
   if (!$("#readout [data-live='altitude']")) return;
   setLive("visibility", snap.badge);
   setLive("altitude", formatAlt(snap.altitudeDeg));
+  setLive("seeing", seeingSentence(state.see, snap, state.zone));
+  if (isEarthSnapshot(snap)) {
+    setLive("distance", "0.00 AU", "0 km from you");
+    const million = snap.earth.sunDistanceKm / 1e6;
+    setLive("sundistance", `${snap.earth.sunDistanceAu.toFixed(3)} AU`, `${million.toFixed(1)} million km`);
+    setLive("daylength", formatDayLength(snap.earth.dayLengthHours));
+    setLive("solaralt", formatAlt(snap.earth.solarAltitudeDeg));
+    setLive("axial", `${snap.earth.axialTiltDeg.toFixed(1)}°`, formatSubsolarLat(snap.earth.subsolar.latDeg));
+    return;
+  }
   setLive("azimuth", `${Math.round(snap.azimuthDeg)}° ${compass(snap.azimuthDeg)}`);
   setLive("magnitude", formatMag(snap.magnitude));
   setLive("diameter", `${snap.angularDiameterArcsec.toFixed(1)}″`);
@@ -466,18 +532,24 @@ function paintFast(snap: PlanetSnapshot): void {
   setLive("lighttime", formatLightTime(lightTimeSeconds(snap.distanceKm)));
   const sky = snap.visibility === "morning" || snap.visibility === "evening" ? `${snap.visibility} sky` : "";
   setLive("elongation", `${Math.round(snap.elongationDeg)}°`, sky);
-  setLive("seeing", seeingSentence(state.see, snap, state.zone));
 }
 
 /** Rise, transit, and event searches. The nodes already exist. */
 function paintSlow(snap: PlanetSnapshot): void {
   if (!$("#readout [data-live='rise']")) return;
-  for (const [id, date] of [
-    ["rise", snap.rise],
-    ["transit", snap.transit],
-    ["set", snap.set],
-    ["best", snap.best],
-  ] as const) {
+  const rows = snap.id === "earth"
+    ? ([
+        ["rise", snap.rise],
+        ["transit", snap.transit],
+        ["set", snap.set],
+      ] as const)
+    : ([
+        ["rise", snap.rise],
+        ["transit", snap.transit],
+        ["set", snap.set],
+        ["best", snap.best],
+      ] as const);
+  for (const [id, date] of rows) {
     const formatted = formatWhen(date, state.zone);
     setLive(id, formatted ? formatted.local : "—", formatted ? formatted.ut : "");
   }
@@ -495,6 +567,7 @@ function paintLabels(): void {
 }
 
 function hasEvent(snap: PlanetSnapshot): boolean {
+  if (snap.id === "earth") return false;
   return snap.daysToOpposition != null || (snap.daysToMaxElongation != null && snap.maxElongationKind != null);
 }
 
@@ -597,7 +670,8 @@ function paintLive(snap: PlanetSnapshot): void {
   const orbit = $<HTMLCanvasElement>("#orbit-canvas");
   const dial = $<HTMLCanvasElement>("#dial-2d");
   const moons = $<HTMLCanvasElement>("#moons-canvas");
-  if (orbit.clientWidth > 0) drawOrbit(orbit, snap, state.location, { caption: mobile });
+  lastOrbitSnap = snap;
+  if (orbit.clientWidth > 0) drawOrbit(orbit, snap, state.location, { caption: mobile, earthWiggle: currentWiggle() });
   if (dial.clientWidth > 0) drawDial(dial, snap, "compass", liveCompassView(snap));
   if (moons.clientWidth > 0 && snap.moons.length > 0) drawMoonBar(moons, snap);
   const copy = eventCopy(snap);
@@ -624,13 +698,15 @@ function refreshDetail(force = false): void {
   lastDetail = now;
   lastSlowDay = day;
   try {
-    detail = planetSnapshot(state.planet, simDate(), observer(), {
+    detail = currentSnapshot({
       night: true,
       events: state.planet === "jupiter",
     });
     state.zone = observerZone(state.location, state.weather?.ok ? state.weather.timezone : null);
     document.title = `${detail.name} · PlanetWatch`;
     document.body.dataset.planet = detail.id;
+    document.body.dataset.moons = detail.moons.length > 0 ? "true" : "false";
+    setSkyFinderVisible(detail.id !== "earth");
     setLiveFavicon(detail);
     mountReadout(detail);
     paintSlow(detail);
@@ -726,7 +802,7 @@ function frame(now: number): void {
       clampOffset();
       syncChrome();
     }
-    const pose = planetSnapshot(state.planet, simDate(), observer());
+    const pose = currentSnapshot();
     if (detail) {
       pose.rise = detail.rise;
       pose.transit = detail.transit;
@@ -746,7 +822,7 @@ function frame(now: number): void {
     paintLabels();
     paintLive(pose);
     paintFast(pose);
-    skyFinder?.tick(pose);
+    if (pose.id !== "earth") skyFinder?.tick(pose);
     refreshDetail(false);
     frameFailures = 0;
   } catch (err) {
@@ -808,7 +884,7 @@ function useLocation(choice: Location): void {
   state.weather = null;
   state.zone = observerZone(next, null);
   $("#loc-note").textContent = "Location stays on this device.";
-  if (!state.picked) {
+  if (!state.picked && state.planet !== "earth") {
     try {
       state.planet = bestPlanetTonight(simDate(), observer());
     } catch (err) {
@@ -838,6 +914,7 @@ function wire(): void {
   const dialog = document.querySelector<HTMLDialogElement>("#explain");
   try {
     buildMenu();
+    bindEarthOrbit();
   } catch (err) {
     console.error(err);
   }
@@ -1031,6 +1108,65 @@ function nudge(ms: number): void {
   clampOffset();
   syncChrome();
   refreshDetail(true);
+}
+
+function orbitCanvasPoint(event: PointerEvent): { canvas: HTMLCanvasElement; x: number; y: number } | null {
+  const canvas = document.querySelector<HTMLCanvasElement>("#orbit-canvas");
+  if (!canvas || canvas.clientWidth < 2) return null;
+  const rect = canvas.getBoundingClientRect();
+  return { canvas, x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+function earthLayoutForPointer(): ReturnType<typeof orbitDiagramLayout> | null {
+  const canvas = document.querySelector<HTMLCanvasElement>("#orbit-canvas");
+  const snap = lastOrbitSnap ?? detail;
+  if (!canvas || !snap || canvas.clientWidth < 2) return null;
+  return orbitDiagramLayout(snap, state.location, canvas.clientWidth, canvas.clientHeight, layoutMode() === "mobile");
+}
+
+function pointerOnEarth(event: PointerEvent): boolean {
+  const point = orbitCanvasPoint(event);
+  const layout = earthLayoutForPointer();
+  if (!point || !layout) return false;
+  return hitEarthDot(layout.earth, point.x, point.y);
+}
+
+function enterEarthView(): void {
+  state.planet = "earth";
+  state.picked = true;
+  earthTap = null;
+  closeSignificantEvents(false);
+  refreshDetail(true);
+}
+
+function bindEarthOrbit(): void {
+  const canvas = document.querySelector<HTMLCanvasElement>("#orbit-canvas");
+  if (!canvas) return;
+  canvas.addEventListener("pointermove", (event) => {
+    canvas.classList.toggle("earth-hot", pointerOnEarth(event));
+  });
+  canvas.addEventListener("pointerleave", () => {
+    canvas.classList.remove("earth-hot");
+  });
+  canvas.addEventListener("pointerup", (event) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    const point = orbitCanvasPoint(event);
+    if (!point || !pointerOnEarth(event)) {
+      earthTap = null;
+      return;
+    }
+    const now = performance.now();
+    const kind = earthTapKind(earthTap, now, point.x, point.y);
+    if (kind === "double") {
+      enterEarthView();
+      return;
+    }
+    earthTap = { at: now, x: point.x, y: point.y };
+    if (!reducedMotion()) earthWiggleStart = now;
+  });
+  canvas.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+  });
 }
 
 function boot(): void {

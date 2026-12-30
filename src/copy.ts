@@ -1,6 +1,12 @@
 import type { PlanetSnapshot, SeeLevel } from "./ephemeris";
 import { compass, formatAlt, formatMag, formatWhen } from "./ephemeris";
 
+const EARTH_SEEING: Record<SeeLevel, string> = {
+  eye: "Look down. 180° across, steady, and hard to miss—though clouds still get in the way.",
+  bino: "Great for birds, ridges, and realizing you aimed at the ground.",
+  scope: "Minimum focus distance exceeded. Try pointing up.",
+};
+
 function where(s: PlanetSnapshot, timeZone: string): string {
   if (s.altitudeDeg > 0) {
     return `${formatAlt(s.altitudeDeg)} up in the ${compass(s.azimuthDeg)}`;
@@ -21,6 +27,7 @@ function phaseWord(pct: number): string {
 }
 
 export function seeingSentence(level: SeeLevel, s: PlanetSnapshot, timeZone: string): string {
+  if (s.id === "earth") return EARTH_SEEING[level];
   const place = where(s, timeZone);
   const size = s.angularDiameterArcsec;
   const phase = phaseWord(s.illuminationPct);
@@ -102,6 +109,7 @@ export interface Highlight {
 }
 
 export function highlightRows(s: PlanetSnapshot, _timeZone: string): Highlight[] {
+  if (s.id === "earth") return [];
   const rows: Highlight[] = [];
   if (s.id === "saturn" && s.ringTiltDeg != null) {
     const face = s.ringFace === "edge" ? "edge-on" : `${s.ringFace} face`;

@@ -24,6 +24,7 @@ import {
   type PlanetSnapshot,
   type Vec3,
 } from "./ephemeris";
+import { earthWiggle, formatApsisCountdown, isEarthSnapshot, type EarthWiggle } from "./earth";
 import { drawPlanetIcon } from "./icons";
 import { screenPoleAngle } from "./orient";
 import { terminatorShade, terminatorSoftness } from "./shade";
@@ -199,9 +200,12 @@ export function orbitDiagramLayout(
   caption = false,
 ): OrbitScreenLayout {
   const earthShape = planetOrbitShape(Body.Earth, snap.date);
-  const planetBody = profile(snap.id).body;
-  const planetShape = planetOrbitShape(planetBody, snap.date);
-  const radii = diagramOrbitRadii(profile(snap.id).kind, earthShape.a, planetShape.a);
+  const earthOnly = snap.id === "earth";
+  const planetBody = earthOnly ? Body.Earth : profile(snap.id).body;
+  const planetShape = earthOnly ? earthShape : planetOrbitShape(planetBody, snap.date);
+  const radii = earthOnly
+    ? { earth: earthShape.a, planet: earthShape.a }
+    : diagramOrbitRadii(profile(snap.id).kind, earthShape.a, planetShape.a);
   const earthLive = liveEllipsePoint(Body.Earth, snap.date, radii.earth);
   const planetLive = liveEllipsePoint(planetBody, snap.date, radii.planet);
   const captionH = caption ? 34 : 0;
@@ -301,7 +305,7 @@ export function drawOrbit(
   canvas: HTMLCanvasElement,
   snap: PlanetSnapshot,
   loc: Location,
-  opts?: { caption?: boolean },
+  opts?: { caption?: boolean; earthWiggle?: EarthWiggle },
 ): void {
   const ctx = resize(canvas);
   if (!ctx) return;
@@ -310,11 +314,15 @@ export function drawOrbit(
   const caption = opts?.caption ?? false;
   const captionH = caption ? 34 : 0;
   const layout = orbitDiagramLayout(snap, loc, w, h, caption);
-  const radii = diagramOrbitRadii(profile(snap.id).kind, layout.earthShape.a, layout.planetShape.a);
+  const earthOnly = snap.id === "earth";
+  const radii = earthOnly
+    ? { earth: layout.earthShape.a, planet: layout.earthShape.a }
+    : diagramOrbitRadii(profile(snap.id).kind, layout.earthShape.a, layout.planetShape.a);
   const earthAng = layout.earthLonRad;
   const planetAng = layout.planetLonRad;
   const earthOrbitR = Math.hypot(layout.earth.x - layout.cx, layout.earth.y - layout.cy) / layout.scale;
   const planetOrbitR = Math.hypot(layout.planet.x - layout.cx, layout.planet.y - layout.cy) / layout.scale;
+  const wiggle = opts?.earthWiggle ?? earthWiggle(-1, true);
   const at = (angle: number, radius: number): [number, number] => [
     layout.cx + Math.cos(angle) * radius * layout.scale,
     layout.cy - Math.sin(angle) * radius * layout.scale,
@@ -323,7 +331,7 @@ export function drawOrbit(
   ctx.strokeStyle = "rgba(204, 204, 168, 0.55)";
   ctx.lineWidth = 1.35;
   strokeOrbitEllipse(ctx, layout.earthShape, radii.earth, layout.cx, layout.cy, layout.scale);
-  strokeOrbitEllipse(ctx, layout.planetShape, radii.planet, layout.cx, layout.cy, layout.scale);
+  if (!earthOnly) strokeOrbitEllipse(ctx, layout.planetShape, radii.planet, layout.cx, layout.cy, layout.scale);
   ctx.fillStyle = "#f8f090";
   ctx.beginPath();
   ctx.arc(layout.cx, layout.cy, 7, 0, Math.PI * 2);
@@ -336,8 +344,9 @@ export function drawOrbit(
 
   const sunAng = earthAng + Math.PI;
   ctx.save();
-  ctx.translate(layout.earth.x, layout.earth.y);
-  ctx.rotate(-sunAng);
+  ctx.translate(layout.earth.x + wiggle.x, layout.earth.y + wiggle.y);
+  ctx.rotate(-sunAng + wiggle.rot);
+  ctx.scale(wiggle.scale, wiggle.scale);
   ctx.fillStyle = "#14243c";
   ctx.beginPath();
   ctx.arc(0, 0, EARTH_DISK_PX, 0, Math.PI * 2);
@@ -365,16 +374,18 @@ export function drawOrbit(
   ctx.fillStyle = "#e4e4e4";
   placeName("Earth", earthAng, earthOrbitR);
 
-  const bodyR = snap.id === "jupiter" || snap.id === "saturn" ? 7.5 : 5.5;
-  ctx.fillStyle = profile(snap.id).color;
-  ctx.beginPath();
-  ctx.arc(layout.planet.x, layout.planet.y, bodyR, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.7)";
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-  ctx.fillStyle = "#fcfcfc";
-  placeName(snap.name, planetAng, planetOrbitR);
+  if (!earthOnly) {
+    const bodyR = snap.id === "jupiter" || snap.id === "saturn" ? 7.5 : 5.5;
+    ctx.fillStyle = profile(snap.id).color;
+    ctx.beginPath();
+    ctx.arc(layout.planet.x, layout.planet.y, bodyR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    ctx.fillStyle = "#fcfcfc";
+    placeName(snap.name, planetAng, planetOrbitR);
+  }
 
   const opposition = snap.daysToOpposition != null;
   const note = !caption
@@ -1075,19 +1086,34 @@ export function distanceCaption(distanceAu: number, distanceKm: number, maxAu: n
   return `${distanceAu.toFixed(2)} AU · ${km} · ${maxDistancePct(distanceAu, maxAu)}% of max distance`;
 }
 
+export function earthDistanceCaption(snap: PlanetSnapshot): string {
+  if (!isEarthSnapshot(snap)) return distanceCaption(snap.distanceAu, snap.distanceKm, snap.maxAu);
+  const live = snap.earth;
+  const million = live.sunDistanceKm / 1e6;
+  const km = `${million.toFixed(1)} million km`;
+  const apsis = formatApsisCountdown(live.nextApsis);
+  const base = `${live.sunDistanceAu.toFixed(3)} AU · ${km} · ${maxDistancePct(live.sunDistanceAu, snap.maxAu)}% of max distance`;
+  return apsis ? `${base} · ${apsis}` : base;
+}
+
 export function updateDistance(snap: PlanetSnapshot): void {
   const ticks = document.getElementById("dist-ticks");
   const marker = document.getElementById("dist-planet") as HTMLCanvasElement | null;
   const caption = document.getElementById("dist-caption");
   const root = document.getElementById("distance");
   if (!ticks || !marker || !caption || !root) return;
+  const earth = isEarthSnapshot(snap);
+  const distanceAu = earth ? snap.earth.sunDistanceAu : snap.distanceAu;
+  const distanceKm = earth ? snap.earth.sunDistanceKm : snap.distanceKm;
   const span = snap.maxAu - snap.minAu || 1;
-  const t = Math.min(1, Math.max(0, (snap.distanceAu - snap.minAu) / span));
+  const t = Math.min(1, Math.max(0, (distanceAu - snap.minAu) / span));
   marker.style.left = `${t * 100}%`;
-  caption.textContent = distanceCaption(snap.distanceAu, snap.distanceKm, snap.maxAu);
+  caption.textContent = earth ? earthDistanceCaption(snap) : distanceCaption(distanceAu, distanceKm, snap.maxAu);
   root.setAttribute(
     "aria-label",
-    `Earth to ${snap.name}, ${snap.distanceAu.toFixed(2)} astronomical units, ${maxDistancePct(snap.distanceAu, snap.maxAu)}% of max distance, between ${snap.minAu} and ${snap.maxAu}`,
+    earth
+      ? `Earth to Sun, ${distanceAu.toFixed(3)} astronomical units, ${maxDistancePct(distanceAu, snap.maxAu)}% of max distance, between ${snap.minAu} and ${snap.maxAu}`
+      : `Earth to ${snap.name}, ${distanceAu.toFixed(2)} astronomical units, ${maxDistancePct(distanceAu, snap.maxAu)}% of max distance, between ${snap.minAu} and ${snap.maxAu}`,
   );
   const key = `${snap.id}:${snap.minAu}:${snap.maxAu}`;
   if (ticks.dataset.key !== key) {
@@ -1096,7 +1122,8 @@ export function updateDistance(snap: PlanetSnapshot): void {
     ticks.innerHTML = marks
       .map((f) => {
         const au = snap.minAu + (snap.maxAu - snap.minAu) * f;
-        return `<div class="tick ${distanceTickAlign(f)}" style="left:${f * 100}%"><span>${au.toFixed(1)}</span></div>`;
+        const label = earth ? au.toFixed(3) : au.toFixed(1);
+        return `<div class="tick ${distanceTickAlign(f)}" style="left:${f * 100}%"><span>${label}</span></div>`;
       })
       .join("");
   }

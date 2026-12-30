@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { PlanetId } from "./ephemeris";
+import type { PlanetId, ViewId } from "./ephemeris";
 
 /** Full diameters in kilometers, x (long) × y × z. */
 const PHOBOS_AXES: [number, number, number] = [27, 22, 18];
@@ -255,7 +255,8 @@ export function moonTextureFor(name: string): MoonTexture | undefined {
   return MOON_TEXTURES.find((moon) => moon.name === name);
 }
 
-export function moonTexturesForPlanet(planet: PlanetId): MoonTexture[] {
+export function moonTexturesForPlanet(planet: ViewId): MoonTexture[] {
+  if (planet === "earth") return [];
   return MOON_TEXTURES.filter((moon) => moon.planet === planet);
 }
 

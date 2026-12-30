@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { distanceCaption, distanceTickAlign, maxDistancePct } from "../src/diagrams";
+import { distanceCaption, distanceTickAlign, earthDistanceCaption, maxDistancePct } from "../src/diagrams";
+import { DEFAULT_LOCATION, makeObserver } from "../src/ephemeris";
+import { earthSnapshot } from "../src/earth";
 
 describe("distance bar ticks", () => {
   it("pins the end labels inside the track so Earth and the right edge stay clear", () => {
@@ -18,5 +20,15 @@ describe("distance bar caption", () => {
     expect(maxDistancePct(1.59, 0)).toBe(0);
     expect(distanceCaption(1.59, 238e6, 2.7)).toBe("1.59 AU · 238 million km · 59% of max distance");
     expect(distanceCaption(4.63, 693e6, 6.5)).toBe("4.63 AU · 693 million km · 71% of max distance");
+  });
+
+  it("captions Earth with Sun distance, percent of aphelion, and the next apsis", () => {
+    const snap = earthSnapshot(new Date("2026-12-30T20:00:00Z"), makeObserver(DEFAULT_LOCATION), DEFAULT_LOCATION, {
+      night: true,
+    });
+    const caption = earthDistanceCaption(snap);
+    expect(caption).toMatch(/^\d\.\d{3} AU · \d+\.\d million km · \d+% of max distance · (Perihelion|Aphelion) in /);
+    expect(snap.earth.sunDistanceAu).toBeGreaterThan(0.983);
+    expect(snap.earth.sunDistanceAu).toBeLessThan(1.017);
   });
 });
