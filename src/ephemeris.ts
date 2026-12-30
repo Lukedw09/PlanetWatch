@@ -1,5 +1,7 @@
 import {
+  AstroTime,
   Body,
+  Ecliptic,
   Elongation,
   Equator,
   GeoVector,
@@ -9,11 +11,13 @@ import {
   JupiterMoons,
   Observer,
   RotationAxis,
+  Search,
   SearchAltitude,
   SearchHourAngle,
   SearchMaxElongation,
   SearchRelativeLongitude,
   SearchRiseSet,
+  SunPosition,
   type Vector,
 } from "astronomy-engine";
 
@@ -68,6 +72,8 @@ export interface PlanetProfile {
   name: string;
   body: Body;
   radiusKm: number;
+  /** Polar radius, km. Equals `radiusKm` when the globe is treated as spherical. */
+  polarRadiusKm: number;
   /** Geocentric distance range used by the distance bar, in AU. */
   minAu: number;
   maxAu: number;
@@ -89,6 +95,7 @@ export const EARTH_PROFILE: PlanetProfile = {
   name: "Earth",
   body: Body.Earth,
   radiusKm: EARTH_RADIUS_KM,
+  polarRadiusKm: 6356.8,
   minAu: EARTH_SUN_MIN_AU,
   maxAu: EARTH_SUN_MAX_AU,
   kind: "inner",
@@ -97,13 +104,13 @@ export const EARTH_PROFILE: PlanetProfile = {
 };
 
 export const PLANETS: readonly (PlanetProfile & { id: PlanetId })[] = [
-  { id: "mercury", name: "Mercury", body: Body.Mercury, radiusKm: 2439.7, minAu: 0.46, maxAu: 1.48, kind: "inner", refArcsec: 8, color: "#c5c1b8" },
-  { id: "venus", name: "Venus", body: Body.Venus, radiusKm: 6051.8, minAu: 0.26, maxAu: 1.74, kind: "inner", refArcsec: 25, color: "#f3e2b8" },
-  { id: "mars", name: "Mars", body: Body.Mars, radiusKm: 3396.2, minAu: 0.36, maxAu: 2.7, kind: "outer", refArcsec: 12, color: "#c4633a" },
-  { id: "jupiter", name: "Jupiter", body: Body.Jupiter, radiusKm: 71492, minAu: 3.9, maxAu: 6.5, kind: "outer", refArcsec: 42, color: "#d8b48a" },
-  { id: "saturn", name: "Saturn", body: Body.Saturn, radiusKm: 60268, minAu: 7.9, maxAu: 11.2, kind: "outer", refArcsec: 18, color: "#e6d2a2" },
-  { id: "uranus", name: "Uranus", body: Body.Uranus, radiusKm: 25559, minAu: 17.0, maxAu: 21.2, kind: "outer", refArcsec: 3.7, color: "#c5ece8" },
-  { id: "neptune", name: "Neptune", body: Body.Neptune, radiusKm: 24764, minAu: 28.7, maxAu: 31.4, kind: "outer", refArcsec: 2.3, color: "#3d6fbf" },
+  { id: "mercury", name: "Mercury", body: Body.Mercury, radiusKm: 2439.7, polarRadiusKm: 2439.7, minAu: 0.46, maxAu: 1.48, kind: "inner", refArcsec: 8, color: "#c5c1b8" },
+  { id: "venus", name: "Venus", body: Body.Venus, radiusKm: 6051.8, polarRadiusKm: 6051.8, minAu: 0.26, maxAu: 1.74, kind: "inner", refArcsec: 25, color: "#f3e2b8" },
+  { id: "mars", name: "Mars", body: Body.Mars, radiusKm: 3396.2, polarRadiusKm: 3376.2, minAu: 0.36, maxAu: 2.7, kind: "outer", refArcsec: 12, color: "#c4633a" },
+  { id: "jupiter", name: "Jupiter", body: Body.Jupiter, radiusKm: 71492, polarRadiusKm: 66854, minAu: 3.9, maxAu: 6.5, kind: "outer", refArcsec: 42, color: "#d8b48a" },
+  { id: "saturn", name: "Saturn", body: Body.Saturn, radiusKm: 60268, polarRadiusKm: 54364, minAu: 7.9, maxAu: 11.2, kind: "outer", refArcsec: 18, color: "#e6d2a2" },
+  { id: "uranus", name: "Uranus", body: Body.Uranus, radiusKm: 25559, polarRadiusKm: 24973, minAu: 17.0, maxAu: 21.2, kind: "outer", refArcsec: 3.7, color: "#c5ece8" },
+  { id: "neptune", name: "Neptune", body: Body.Neptune, radiusKm: 24764, polarRadiusKm: 24341, minAu: 28.7, maxAu: 31.4, kind: "outer", refArcsec: 2.3, color: "#3d6fbf" },
 ] as const;
 
 export function isPlanetId(id: string): id is PlanetId {
@@ -116,7 +123,6 @@ export function isEarthView(id: string): id is "earth" {
 
 export const SATURN_RING_OUTER_KM = 136775;
 
-const JUPITER_RADIUS_KM = 71492;
 /**
  * Longitude of the Great Red Spot in `public/textures/jupiter.jpg`.
  * Measured on the bundled Solar System Scope map: 0 is the left edge.
@@ -142,6 +148,8 @@ export interface MoonSample {
   northAu: number;
   frontAu: number;
   onDisk: boolean;
+  /** Moon center is inside the apparent disk and farther than the planet. */
+  occulted: boolean;
   shadowOnDisk: boolean;
   /** Point where the shadow meets the planet, EQJ AU. */
   shadow?: Vec3;
@@ -436,135 +444,199 @@ const GALILEAN = [
   { key: "callisto" as const, name: "Callisto", color: "#6e655c", radiusKm: 2410.3 },
 ];
 
-function shadowPoint(moon: Vec3, toSun: Vec3, radiusAu: number): Vec3 | null {
+/** Stretch the polar axis so an oblate spheroid becomes a sphere of equatorial radius. */
+function stretchPolar(v: Vec3, north: Vec3, eqKm: number, polKm: number): Vec3 {
+  const pole = norm(north);
+  const stretch = eqKm / polKm;
+  return add(v, scale(pole, dot(v, pole) * (stretch - 1)));
+}
+
+function unstretchPolar(v: Vec3, north: Vec3, eqKm: number, polKm: number): Vec3 {
+  const pole = norm(north);
+  const stretch = eqKm / polKm;
+  return sub(v, scale(pole, dot(v, pole) * (1 - 1 / stretch)));
+}
+
+/**
+ * Apparent disk of an oblate planet.
+ * Sky north follows the projected pole, so the north semi-axis shrinks toward the pole
+ * and opens to the equatorial radius when the pole faces Earth.
+ */
+export function insideApparentDisk(
+  eastAu: number,
+  northAu: number,
+  north: Vec3,
+  toEarth: Vec3,
+  eqKm: number,
+  polKm: number,
+): boolean {
+  const eq = eqKm / AU_KM;
+  const sinB = clamp(dot(norm(north), norm(toEarth)), -1, 1);
+  const cosB = Math.sqrt(Math.max(0, 1 - sinB * sinB));
+  const northSemi = Math.hypot((polKm / AU_KM) * cosB, eq * sinB) || eq;
+  return (eastAu / eq) ** 2 + (northAu / northSemi) ** 2 < 1;
+}
+
+function shadowPoint(moon: Vec3, toSun: Vec3, north: Vec3, eqKm: number, polKm: number): Vec3 | null {
+  const eq = eqKm / AU_KM;
   const L = norm(scale(toSun, -1));
-  const b = dot(moon, L);
-  const c = dot(moon, moon) - radiusAu * radiusAu;
-  const disc = b * b - c;
-  if (disc < 0) return null;
+  const m2 = stretchPolar(moon, north, eqKm, polKm);
+  const dir = sub(stretchPolar(add(moon, L), north, eqKm, polKm), m2);
+  const a = dot(dir, dir);
+  const b = 2 * dot(m2, dir);
+  const c = dot(m2, m2) - eq * eq;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0 || a < 1e-18) return null;
   const s = Math.sqrt(disc);
-  const t1 = -b - s;
-  const t2 = -b + s;
+  const t1 = (-b - s) / (2 * a);
+  const t2 = (-b + s) / (2 * a);
   const t = t1 > 1e-8 ? t1 : t2;
   if (t <= 0) return null;
-  return add(moon, scale(L, t));
+  return unstretchPolar(add(m2, scale(dir, t)), north, eqKm, polKm);
+}
+
+function moonSample(
+  name: string,
+  color: string,
+  radiusKm: number,
+  position: Vec3,
+  north: Vec3,
+  toEarth: Vec3,
+  toSun: Vec3 | null,
+  eqKm: number,
+  polKm: number,
+): MoonSample {
+  const axes = skyAxes(north, toEarth);
+  const sky = projectSky(position, axes);
+  const inside = insideApparentDisk(sky.east, sky.north, north, toEarth, eqKm, polKm);
+  const shadow = toSun ? shadowPoint(position, toSun, north, eqKm, polKm) : null;
+  let shadowOnDisk = false;
+  if (shadow) {
+    const ss = projectSky(shadow, axes);
+    shadowOnDisk = insideApparentDisk(ss.east, ss.north, north, toEarth, eqKm, polKm) && ss.front > 0;
+  }
+  return {
+    name,
+    color,
+    radiusKm,
+    position,
+    eastAu: sky.east,
+    northAu: sky.north,
+    frontAu: sky.front,
+    onDisk: inside && sky.front > 0,
+    occulted: inside && sky.front < 0,
+    shadowOnDisk,
+    shadow: shadow ?? undefined,
+  };
 }
 
 export function galileanMoons(date: Date, north: Vec3, toEarth: Vec3, toSun: Vec3): MoonSample[] {
   const lightDays = (lengthOf(toEarth) * 499.0047838) / 86400;
   const when = new Date(date.getTime() - lightDays * 86400000);
   const moons = JupiterMoons(when);
-  const axes = skyAxes(north, toEarth);
-  const radiusAu = JUPITER_RADIUS_KM / AU_KM;
+  const p = profile("jupiter");
   return GALILEAN.map((g) => {
     const sv = moons[g.key];
     const position = { x: sv.x, y: sv.y, z: sv.z };
-    const sky = projectSky(position, axes);
-    const rho = Math.hypot(sky.east, sky.north);
-    const onDisk = rho < radiusAu && sky.front > 0;
-    const shadow = shadowPoint(position, toSun, radiusAu);
-    let shadowOnDisk = false;
-    if (shadow) {
-      const ss = projectSky(shadow, axes);
-      shadowOnDisk = Math.hypot(ss.east, ss.north) < radiusAu * 0.995 && ss.front > 0;
-    }
-    return {
-      name: g.name,
-      color: g.color,
-      radiusKm: g.radiusKm,
-      position,
-      eastAu: sky.east,
-      northAu: sky.north,
-      frontAu: sky.front,
-      onDisk,
-      shadowOnDisk,
-      shadow: shadow ?? undefined,
-    };
-  });
-}
-
-const SATURN_MOONS = [
-  { name: "Tethys", aKm: 295000, periodDays: 1.887802, L0: 335.3, color: "#f7f4ee", radiusKm: 531 },
-  { name: "Dione", aKm: 377700, periodDays: 2.736916, L0: 328.0, color: "#e7e2d8", radiusKm: 561 },
-  { name: "Rhea", aKm: 527200, periodDays: 4.517503, L0: 75.8, color: "#d4cdc2", radiusKm: 764 },
-  { name: "Titan", aKm: 1221900, periodDays: 15.945448, L0: 90.0, color: "#e2a84a", radiusKm: 2575 },
-];
-
-const MARS_RADIUS_KM = 3396.2;
-const MARS_MOONS = [
-  { name: "Phobos", radii: 2.76, periodHours: 7.6538, L0: 48, color: "#4a433c", radiusKm: 11.1 },
-  { name: "Deimos", radii: 6.92, periodHours: 30.312, L0: 196, color: "#8a8074", radiusKm: 6.2 },
-];
-
-/**
- * Phobos and Deimos on circular equatorial orbits.
- * Periods and distances are the mean values (7.6538 h at 2.76 Mars radii,
- * 30.312 h at 6.92 Mars radii). Mean longitudes are measured from Mars's
- * equatorial node so the sky-east coordinate tracks the orbit as time moves.
- */
-export function marsMoons(date: Date, north: Vec3, toEarth: Vec3): MoonSample[] {
-  const axis = RotationAxis(Body.Mars, date);
-  const ra = axis.ra * 15 * (Math.PI / 180);
-  const node = norm({ x: -Math.sin(ra), y: Math.cos(ra), z: 0 });
-  const pole = norm(north);
-  const tangent = norm(cross(pole, node));
-  const lightDays = (lengthOf(toEarth) * 499.0047838) / 86400;
-  const hours = (julianDay(date) - 2451545.0 - lightDays) * 24;
-  const axes = skyAxes(pole, toEarth);
-  const radiusAu = MARS_RADIUS_KM / AU_KM;
-  return MARS_MOONS.map((m) => {
-    const u = ((m.L0 + (360 * hours) / m.periodHours) * Math.PI) / 180;
-    const aAu = m.radii * radiusAu;
-    const position = add(scale(node, Math.cos(u) * aAu), scale(tangent, Math.sin(u) * aAu));
-    const sky = projectSky(position, axes);
-    const rho = Math.hypot(sky.east, sky.north);
-    return {
-      name: m.name,
-      color: m.color,
-      radiusKm: m.radiusKm,
-      position,
-      eastAu: sky.east,
-      northAu: sky.north,
-      frontAu: sky.front,
-      onDisk: rho < radiusAu && sky.front > 0,
-      shadowOnDisk: false,
-    };
+    return moonSample(g.name, g.color, g.radiusKm, position, north, toEarth, toSun, p.radiusKm, p.polarRadiusKm);
   });
 }
 
 /**
- * Circular equatorial Saturn moons.
- * Distances and periods are JPL SAT441 mean elements at J2000; mean longitudes
- * are ω+M in the Laplace plane, measured from Saturn's equatorial node.
+ * Mean elements fitted to JPL Horizons planet-centered ICRF states
+ * (Saturn: sat441l; Mars: MAR099) from 2026-10-01 through 2027-04-01.
+ * Epoch is 2026-12-30 00:00 UT. Angles are radians in the planet's equator,
+ * with +X along the node of that equator on the ICRF equator.
+ * Phobos was fitted from hourly states; the others from 6-hour states.
  */
-export function saturnMoons(date: Date, north: Vec3, toEarth: Vec3): MoonSample[] {
-  const axis = RotationAxis(Body.Saturn, date);
-  const ra = axis.ra * 15 * (Math.PI / 180);
-  const node = norm({ x: -Math.sin(ra), y: Math.cos(ra), z: 0 });
+const MOON_EPOCH_MS = Date.UTC(2026, 11, 30);
+
+interface MeanMoon {
+  name: string;
+  color: string;
+  radiusKm: number;
+  aKm: number;
+  e: number;
+  i: number;
+  L0: number;
+  n: number;
+  raan0: number;
+  nraan: number;
+  argp0: number;
+  nargp: number;
+}
+
+const SATURN_MOONS: readonly MeanMoon[] = [
+  { name: "Tethys", color: "#f7f4ee", radiusKm: 531, aKm: 294975.6279, e: 0.001028556806, i: 0.0190442499, L0: 303.2798278, n: 3.328307205, raan0: 1.906437581, nraan: -0.00345483201, argp0: 301.3735101, nargp: 3.331762065 },
+  { name: "Dione", color: "#e7e2d8", radiusKm: 561, aKm: 377651.1248, e: 0.002225436386, i: 0.0005185589535, L0: 206.7465895, n: 2.295717378, raan0: -2.968273483, nraan: -0.001295068684, argp0: 2.299111512, nargp: 0.002813083428 },
+  { name: "Rhea", color: "#d4cdc2", radiusKm: 764, aKm: 527235.0307, e: 0.001059060443, i: 0.005316632771, L0: 129.7871709, n: 1.390853681, raan0: 1.416688101, nraan: -0.0005139195072, argp0: 2.250856727, nargp: 0.0006340325037 },
+  { name: "Titan", color: "#e2a84a", radiusKm: 2575, aKm: 1222235.985, e: 0.02872665444, i: 0.007067830167, L0: 33.60261094, n: 0.3940423849, raan0: -1.910428721, nraan: -2.676626702e-5, argp0: -0.5657691102, nargp: 5.399592328e-5 },
+];
+
+const MARS_MOONS: readonly MeanMoon[] = [
+  { name: "Phobos", color: "#4a433c", radiusKm: 11.1, aKm: 9378.543619, e: 0.01504808319, i: 0.01893869556, L0: 1770.844190, n: 19.70206134, raan0: -2.913352807, nraan: -0.007542553717, argp0: 2.852443357, nargp: 0.01513714953 },
+  { name: "Deimos", color: "#8a8074", radiusKm: 6.2, aKm: 23458.95676, e: 0.0002962857478, i: 0.04664994979, L0: 443.5318768, n: 4.977014877, raan0: -2.247065464, nraan: -0.0002451729049, argp0: -2.657552203, nargp: 0.0005033382235 },
+];
+
+function keplerPosition(moon: MeanMoon, days: number, north: Vec3): Vec3 {
   const pole = norm(north);
-  const tangent = norm(cross(pole, node));
+  let node = cross({ x: 0, y: 0, z: 1 }, pole);
+  if (lengthOf(node) < 1e-8) node = { x: 1, y: 0, z: 0 };
+  const X = norm(node);
+  const Y = norm(cross(pole, X));
+  const L = moon.L0 + moon.n * days;
+  const raan = moon.raan0 + moon.nraan * days;
+  const argp = moon.argp0 + moon.nargp * days;
+  let M = L - raan - argp;
+  M = ((M + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  let E = M;
+  for (let i = 0; i < 12; i++) {
+    E -= (E - moon.e * Math.sin(E) - M) / (1 - moon.e * Math.cos(E));
+  }
+  const xo = moon.aKm * (Math.cos(E) - moon.e);
+  const yo = moon.aKm * Math.sqrt(Math.max(0, 1 - moon.e * moon.e)) * Math.sin(E);
+  const cosO = Math.cos(raan);
+  const sinO = Math.sin(raan);
+  const cosI = Math.cos(moon.i);
+  const sinI = Math.sin(moon.i);
+  const cosW = Math.cos(argp);
+  const sinW = Math.sin(argp);
+  const x1 = cosW * xo - sinW * yo;
+  const y1 = sinW * xo + cosW * yo;
+  const x = cosO * x1 - sinO * cosI * y1;
+  const y = sinO * x1 + cosO * cosI * y1;
+  const z = sinI * y1;
+  const km = add(add(scale(X, x), scale(Y, y)), scale(pole, z));
+  return scale(km, 1 / AU_KM);
+}
+
+function propagateMoons(
+  moons: readonly MeanMoon[],
+  date: Date,
+  north: Vec3,
+  toEarth: Vec3,
+  toSun: Vec3 | null,
+  eqKm: number,
+  polKm: number,
+): MoonSample[] {
   const lightDays = (lengthOf(toEarth) * 499.0047838) / 86400;
-  const days = julianDay(date) - 2451545.0 - lightDays;
-  const axes = skyAxes(pole, toEarth);
-  const radiusAu = 60268 / AU_KM;
-  return SATURN_MOONS.map((m) => {
-    const u = ((m.L0 + (360 * days) / m.periodDays) * Math.PI) / 180;
-    const aAu = m.aKm / AU_KM;
-    const position = add(scale(node, Math.cos(u) * aAu), scale(tangent, Math.sin(u) * aAu));
-    const sky = projectSky(position, axes);
-    const rho = Math.hypot(sky.east, sky.north);
-    return {
-      name: m.name,
-      color: m.color,
-      radiusKm: m.radiusKm,
-      position,
-      eastAu: sky.east,
-      northAu: sky.north,
-      frontAu: sky.front,
-      onDisk: rho < radiusAu && sky.front > 0,
-      shadowOnDisk: false,
-    };
-  });
+  const when = new Date(date.getTime() - lightDays * 86400000);
+  const days = (when.getTime() - MOON_EPOCH_MS) / 86400000;
+  return moons.map((moon) =>
+    moonSample(moon.name, moon.color, moon.radiusKm, keplerPosition(moon, days, north), north, toEarth, toSun, eqKm, polKm),
+  );
+}
+
+/** Phobos and Deimos from mean elements fitted to JPL Horizons MAR099. */
+export function marsMoons(date: Date, north: Vec3, toEarth: Vec3, toSun: Vec3 | null = null): MoonSample[] {
+  const p = profile("mars");
+  return propagateMoons(MARS_MOONS, date, north, toEarth, toSun, p.radiusKm, p.polarRadiusKm);
+}
+
+/** Tethys, Dione, Rhea, and Titan from mean elements fitted to JPL Horizons sat441l. */
+export function saturnMoons(date: Date, north: Vec3, toEarth: Vec3, toSun: Vec3 | null = null): MoonSample[] {
+  const p = profile("saturn");
+  return propagateMoons(SATURN_MOONS, date, north, toEarth, toSun, p.radiusKm, p.polarRadiusKm);
 }
 
 export function nextJupiterEvent(date: Date): MoonEvent | null {
@@ -709,12 +781,62 @@ function upcomingElongation(id: PlanetId, date: Date): { days: number; deg: numb
   }
 }
 
+/** Signed geocentric ecliptic-longitude offset from opposition, degrees. */
+function oppositionOffset(body: Body, date: Date): number {
+  const lon = Ecliptic(GeoVector(body, date, true)).elon;
+  const sun = SunPosition(date).elon;
+  let d = lon - sun - 180;
+  d = ((d % 360) + 540) % 360 - 180;
+  return d;
+}
+
+/**
+ * Geocentric opposition: the planet's apparent ecliptic longitude is 180° from the Sun.
+ * Heliocentric SearchRelativeLongitude is typically about 10 minutes off this instant.
+ */
+function solarLongitudeOffset(body: Body, date: Date): number {
+  const lon = Ecliptic(GeoVector(body, date, true)).elon;
+  const sun = SunPosition(date).elon;
+  let d = lon - sun;
+  d = ((d % 360) + 540) % 360 - 180;
+  return d;
+}
+
+/**
+ * Geocentric conjunction with the Sun: apparent ecliptic longitudes match.
+ * `farSide` selects superior conjunction for Mercury and Venus, or solar conjunction
+ * for an outer planet. Otherwise the search returns inferior conjunction.
+ */
+export function searchGeocentricConjunction(body: Body, start: Date, farSide: boolean): Date {
+  const guess = SearchRelativeLongitude(body, farSide ? 180 : 0, new Date(start.getTime() - 2 * 86400000)).date;
+  const t1 = new AstroTime(new Date(guess.getTime() - 2 * 86400000));
+  const t2 = new AstroTime(new Date(guess.getTime() + 2 * 86400000));
+  const found = Search((t) => solarLongitudeOffset(body, t.date), t1, t2);
+  if (!found) throw new Error(`No conjunction for ${body}`);
+  if (found.date.getTime() + 1000 < start.getTime()) {
+    return searchGeocentricConjunction(body, new Date(found.date.getTime() + 2 * 86400000), farSide);
+  }
+  return found.date;
+}
+
+export function searchGeocentricOpposition(body: Body, start: Date): Date {
+  const guess = SearchRelativeLongitude(body, 0, new Date(start.getTime() - 2 * 86400000)).date;
+  const t1 = new AstroTime(new Date(guess.getTime() - 2 * 86400000));
+  const t2 = new AstroTime(new Date(guess.getTime() + 2 * 86400000));
+  const found = Search((t) => oppositionOffset(body, t.date), t1, t2);
+  if (!found) throw new Error(`No opposition for ${body}`);
+  if (found.date.getTime() + 1000 < start.getTime()) {
+    return searchGeocentricOpposition(body, new Date(found.date.getTime() + 2 * 86400000));
+  }
+  return found.date;
+}
+
 function upcomingOpposition(id: PlanetId, date: Date): number | null {
   const p = profile(id);
   if (p.kind !== "outer") return null;
   try {
-    const t = SearchRelativeLongitude(p.body, 0, date);
-    const days = (t.date.getTime() - date.getTime()) / 86400000;
+    const t = searchGeocentricOpposition(p.body, date);
+    const days = (t.getTime() - date.getTime()) / 86400000;
     return Number.isFinite(days) ? days : null;
   } catch {
     return null;
@@ -775,10 +897,10 @@ export function planetSnapshot(
     moons = galileanMoons(date, north, toEarth, toSun);
     if (opts.events) moonEvent = nextJupiterEvent(date);
   } else if (id === "saturn") {
-    moons = saturnMoons(date, north, toEarth);
+    moons = saturnMoons(date, north, toEarth, toSun);
   } else if (id === "mars" || id === "mercury") {
     subLon = norm360(subLon + CENTERED_MAP_OFFSET);
-    if (id === "mars") moons = marsMoons(date, north, toEarth);
+    if (id === "mars") moons = marsMoons(date, north, toEarth, toSun);
   } else if (id === "venus") {
     // Cloud deck superrotates in about 4.2 days, retrograde relative to the stars.
     const cloud = ((julianDay(date) - 2451545.0) * -360) / 4.2;
