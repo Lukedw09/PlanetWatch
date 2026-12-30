@@ -5,18 +5,22 @@ import {
   HelioDistance,
   HelioVector,
   Horizon,
+  MakeTime,
   NextPlanetApsis,
+  RotateVector,
+  Rotation_ECT_EQJ,
   RotationAxis,
   SearchHourAngle,
   SearchPlanetApsis,
   SearchRiseSet,
   SiderealTime,
+  Vector,
+  e_tilt,
   type Observer,
 } from "astronomy-engine";
 import {
   AU_KM,
   CENTERED_MAP_OFFSET,
-  EARTH_AXIAL_TILT_DEG,
   EARTH_PROFILE,
   add,
   cross,
@@ -70,6 +74,10 @@ export interface EarthLive {
   solarAltitudeDeg: number;
   dayLengthHours: number | null;
   axialTiltDeg: number;
+  /** Ecliptic north in EQJ; the Earth camera uses this as screen-up. */
+  eclipticNorth: Vec3;
+  /** Positive when the north pole leans toward the Sun, degrees. */
+  axisLeanDeg: number;
   gmstHours: number;
   nextApsis: EarthApsis | null;
   sunrise: Date | null;
@@ -172,26 +180,26 @@ export function earthTextureSubLon(date: Date, toCamera: Vec3): number {
 }
 
 /**
- * Screen-right coordinate for a geographic point on the un-mirrored Earth view.
- * Positive x is east, so Los Angeles sits left of New York when both face the camera.
+ * Screen coordinates for a geographic point.
+ * `up` is camera screen-up (ecliptic north on the Earth view).
  */
 export function earthFrontScreen(
   date: Date,
   latDeg: number,
   lonDeg: number,
   toCamera: Vec3,
-  north: Vec3,
+  up: Vec3,
 ): { x: number; y: number; front: number } {
   const point = geographicToEqj(date, latDeg, lonDeg);
   const front = norm(toCamera);
-  const pole = norm(north);
+  const pole = norm(up);
   let east = cross(pole, front);
   if (lengthOf(east) < 1e-8) east = cross({ x: 0, y: 0, z: 1 }, front);
   east = norm(east);
-  const up = norm(cross(front, east));
+  const screenUp = norm(cross(front, east));
   return {
     x: dot(point, east),
-    y: dot(point, up),
+    y: dot(point, screenUp),
     front: dot(point, front),
   };
 }
@@ -235,28 +243,79 @@ export function earthMeshLocalToGeo(local: Vec3): SubsolarPoint {
   return { latDeg, lonDeg };
 }
 
-/**
- * Camera look-from direction: face the observer so their city stays centered.
- * Day and night still come from the live Sun direction, not from this framing.
- */
-export function earthCameraDirection(observerDir: Vec3, _sunDir?: Vec3): Vec3 {
-  return norm(observerDir);
+/** True obliquity of the ecliptic, degrees, from astronomy-engine. */
+export function earthObliquityDeg(date: Date): number {
+  return e_tilt(MakeTime(date)).tobl;
 }
 
-/** Earth camera up: geographic north, then any explicit View roll. */
-export function earthViewUp(toCamera: Vec3, north: Vec3, rollDeg: number): Vec3 {
+/** Ecliptic north pole in the J2000 equatorial frame. */
+export function eclipticNorthEqj(date: Date): Vec3 {
+  const time = MakeTime(date);
+  return norm(vFrom(RotateVector(Rotation_ECT_EQJ(time), new Vector(0, 0, 1, time))));
+}
+
+/**
+ * How far the north pole leans toward the Sun, degrees.
+ * Positive near the June solstice; negative near the December solstice.
+ */
+export function earthAxisLeanDeg(date: Date): number {
+  const lean = clamp(dot(earthNorth(date), earthToSun(date)), -1, 1);
+  return (Math.asin(lean) * 180) / Math.PI;
+}
+
+/**
+ * Side angle from the Earth–Sun line, in the ecliptic plane.
+ * Wide enough that the terminator and the axis lean both read, while local
+ * noon still places the observer well inside the disk rather than on the limb.
+ */
+export const EARTH_CAMERA_SIDE_DEG = 32;
+
+/**
+ * Camera look-from direction: in the ecliptic plane, offset from the Sun
+ * so the axis lean toward or away from the Sun is obvious.
+ * The camera stays locked to the Sun; Earth spins underneath it.
+ */
+export function earthCameraDirection(date: Date, sunDir?: Vec3): Vec3 {
+  const north = eclipticNorthEqj(date);
+  const sun = norm(sunDir ?? earthToSun(date));
+  let sunEq = sub(sun, scale(north, dot(sun, north)));
+  if (lengthOf(sunEq) < 1e-8) sunEq = sub({ x: 1, y: 0, z: 0 }, scale(north, north.x));
+  sunEq = norm(sunEq);
+  return norm(rodrigues(sunEq, north, (EARTH_CAMERA_SIDE_DEG * Math.PI) / 180));
+}
+
+/** Earth camera up: ecliptic north. View roll is ignored on this screen. */
+export function earthViewUp(toCamera: Vec3, eclipticNorth: Vec3, _rollDeg = 0): Vec3 {
   const front = norm(toCamera);
-  let up = sub(norm(north), scale(front, dot(norm(north), front)));
+  let up = sub(norm(eclipticNorth), scale(front, dot(norm(eclipticNorth), front)));
   if (lengthOf(up) < 1e-8) up = sub({ x: 0, y: 0, z: 1 }, scale(front, front.z));
-  up = norm(up);
-  if (!rollDeg) return up;
-  const rad = (rollDeg * Math.PI) / 180;
-  const c = Math.cos(rad);
-  const s = Math.sin(rad);
-  const axis = front;
-  const d = dot(up, axis);
-  const cr = cross(axis, up);
-  return norm(add(add(scale(up, c), scale(cr, s)), scale(axis, d * (1 - c))));
+  return norm(up);
+}
+
+function seasonName(date: Date, observerLatDeg: number): string {
+  const month = date.getUTCMonth();
+  const northern = observerLatDeg >= 0;
+  const northSeason =
+    month === 11 || month <= 1 ? "winter" : month <= 4 ? "spring" : month <= 7 ? "summer" : "autumn";
+  if (northern) return `Northern ${northSeason}`;
+  const southSeason =
+    northSeason === "winter" ? "summer" : northSeason === "summer" ? "winter" : northSeason === "spring" ? "autumn" : "spring";
+  return `Southern ${southSeason}`;
+}
+
+/** One quiet line: local season plus how the north pole leans relative to the Sun. */
+export function earthSeasonCaption(date: Date, observerLatDeg: number): string {
+  const lean = earthAxisLeanDeg(date);
+  const tilt = Math.abs(lean);
+  const season = seasonName(date, observerLatDeg);
+  if (tilt < 1.5) return `${season} · N pole nearly side-on to the Sun`;
+  const toward = lean >= 0 ? "toward" : "away from";
+  return `${season} · N pole tilted ${tilt.toFixed(1)}° ${toward} the Sun`;
+}
+
+/** The telescope View pill is a sky-orientation control; Earth is a space view. */
+export function showsViewPill(id: string): boolean {
+  return id !== "earth";
 }
 
 export function nextEarthApsis(date: Date): EarthApsis | null {
@@ -308,7 +367,9 @@ export function earthLive(date: Date, observer: Observer, location: Location): E
     observerDir,
     solarAltitudeDeg: sunAltitude(date, observer),
     dayLengthHours: solarDayLengthHours(date, observer),
-    axialTiltDeg: EARTH_AXIAL_TILT_DEG,
+    axialTiltDeg: earthObliquityDeg(date),
+    eclipticNorth: eclipticNorthEqj(date),
+    axisLeanDeg: earthAxisLeanDeg(date),
     gmstHours: earthGmstHours(date),
     nextApsis: nextEarthApsis(date),
     sunrise: times.sunrise,
@@ -317,9 +378,9 @@ export function earthLive(date: Date, observer: Observer, location: Location): E
   };
 }
 
-function sunAngleOnSky(toCamera: Vec3, toSun: Vec3): number {
+function sunAngleOnSky(toCamera: Vec3, toSun: Vec3, up: Vec3): number {
   const front = norm(toCamera);
-  const pole = { x: 0, y: 0, z: 1 };
+  const pole = norm(up);
   const proj = sub(pole, scale(front, dot(pole, front)));
   const nProj = lengthOf(proj) < 1e-8 ? { x: 0, y: 0, z: 1 } : norm(proj);
   const west = norm(cross(nProj, front));
@@ -336,7 +397,7 @@ export function earthSnapshot(
   const live = earthLive(date, observer, location);
   const north = earthFixedAxes(date).north;
   const toSun = earthToSun(date);
-  const toEarth = earthCameraDirection(live.observerDir);
+  const toEarth = earthCameraDirection(date, toSun);
   const subLonDeg = earthTextureSubLon(date, toEarth);
   const subLatDeg = (Math.asin(clamp(dot(norm(toEarth), north), -1, 1)) * 180) / Math.PI;
   const night = opts.night ? sunTimes(date, observer) : { sunrise: null, solarNoon: null, sunset: null };
@@ -352,7 +413,7 @@ export function earthSnapshot(
     phaseAngleDeg: 0,
     above: false,
     label: "Naked eye",
-    sunAngle: sunAngleOnSky(toEarth, toSun),
+    sunAngle: sunAngleOnSky(toEarth, toSun, live.eclipticNorth),
     subLatDeg,
     distanceAu: 0,
     distanceKm: 0,
@@ -383,7 +444,7 @@ export function earthSnapshot(
     transit: night.solarNoon,
     set: night.sunset,
     best: null,
-    badge: "Right underfoot",
+    badge: "Standing on Earth",
     earth: live,
   };
 }

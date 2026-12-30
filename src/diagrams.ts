@@ -887,7 +887,7 @@ function paintCompass(
   const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun, up);
   ctx.save();
   ctx.translate(cx, cy);
-  const mirrored = snap.id === "earth" ? !view?.mirror : !!view?.mirror;
+  const mirrored = !!view?.mirror;
   if (mirrored) ctx.scale(-1, 1);
   drawBezel(ctx, m);
   if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "back");
@@ -913,7 +913,7 @@ function paintCompass(
       snap.earth.observerLatDeg,
       snap.earth.observerLonDeg,
       snap.toEarth,
-      snap.north,
+      up,
     );
     if (pin.front > 0.02) {
       ctx.fillStyle = "#fce4b4";
