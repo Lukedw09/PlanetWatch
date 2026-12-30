@@ -982,10 +982,10 @@ function saturnBleed(host: HTMLElement, snap: PlanetSnapshot, half: number, up: 
 }
 
 /**
- * Screen-right on the planet stage, matching Three.js `lookAt` and the Mirror flip.
- * Positive is the right-hand side of the visible disk.
+ * Screen-up on the planet stage, matching Three.js `lookAt`.
+ * Mirror does not flip this axis.
  */
-export function moonBarScreenRight(snap: PlanetSnapshot, view?: CompassView): Vec3 {
+export function moonBarScreenUp(snap: PlanetSnapshot, view?: CompassView): Vec3 {
   const front = norm(snap.toEarth);
   const rawUp = view?.up ?? CELESTIAL_NORTH;
   let screenUp = sub(rawUp, scale(front, dot(rawUp, front)));
@@ -993,15 +993,68 @@ export function moonBarScreenRight(snap: PlanetSnapshot, view?: CompassView): Ve
     screenUp = sub(CELESTIAL_NORTH, scale(front, dot(CELESTIAL_NORTH, front)));
   }
   if (lengthOf(screenUp) < 1e-8) screenUp = { x: 1, y: 0, z: 0 };
-  screenUp = norm(screenUp);
+  return norm(screenUp);
+}
+
+/**
+ * Screen-right on the planet stage, matching Three.js `lookAt` and the Mirror flip.
+ * Positive is the right-hand side of the visible disk.
+ */
+export function moonBarScreenRight(snap: PlanetSnapshot, view?: CompassView): Vec3 {
+  const front = norm(snap.toEarth);
+  const screenUp = moonBarScreenUp(snap, view);
   let right = cross(screenUp, front);
   right = lengthOf(right) < 1e-8 ? { x: 1, y: 0, z: 0 } : norm(right);
   return view?.mirror ? scale(right, -1) : right;
 }
 
+export type MoonBarAxis = "horizontal" | "vertical";
+export type MoonBarEndLabel = "E" | "W" | "N" | "S";
+
+/** Stay in E/W until the moon plane is this far from screen-horizontal. */
+export const MOON_BAR_VERTICAL_ENTER_DEG = 50;
+/** Return to E/W once the moon plane is this close to screen-horizontal. */
+export const MOON_BAR_HORIZONTAL_ENTER_DEG = 40;
+/** First-look switch with no previous axis. */
+export const MOON_BAR_SWITCH_DEG = 45;
+
+/**
+ * Tilt of the planet's equatorial / moon-orbit plane from screen-horizontal,
+ * degrees in `[0, 90]`, after View frame, Roll, 180°, and Mirror.
+ * A face-on pole (plane nearly circular on screen) counts as horizontal.
+ */
+export function moonBarPlaneTiltDeg(snap: PlanetSnapshot, view?: CompassView): number {
+  const front = norm(snap.toEarth);
+  const poleSky = sub(norm(snap.north), scale(front, dot(norm(snap.north), front)));
+  if (lengthOf(poleSky) < 1e-8) return 0;
+  const pole = norm(poleSky);
+  const poleX = dot(pole, moonBarScreenRight(snap, view));
+  const poleY = dot(pole, moonBarScreenUp(snap, view));
+  let deg = (Math.abs(Math.atan2(poleX, poleY)) * 180) / Math.PI;
+  if (deg > 90) deg = 180 - deg;
+  return deg;
+}
+
+/**
+ * Choose E/W (`horizontal`) or N/S (`vertical`) projection.
+ * With no previous axis, switch at 45°. After that, enter vertical at 50°
+ * and return to horizontal at 40° so Roll and time scrubbing do not flicker.
+ */
+export function moonBarAxisForTilt(tiltDeg: number, previous?: MoonBarAxis | null): MoonBarAxis {
+  if (!Number.isFinite(tiltDeg)) return previous ?? "horizontal";
+  if (previous === "vertical") {
+    return tiltDeg <= MOON_BAR_HORIZONTAL_ENTER_DEG ? "horizontal" : "vertical";
+  }
+  if (previous === "horizontal") {
+    return tiltDeg >= MOON_BAR_VERTICAL_ENTER_DEG ? "vertical" : "horizontal";
+  }
+  return tiltDeg > MOON_BAR_SWITCH_DEG ? "vertical" : "horizontal";
+}
+
 export interface MoonBarLayout {
-  leftLabel: "E" | "W";
-  rightLabel: "E" | "W";
+  axis: MoonBarAxis;
+  leftLabel: MoonBarEndLabel;
+  rightLabel: MoonBarEndLabel;
   /** Sky-plane radius used to scale the strip, AU. */
   maxAu: number;
   moons: { name: string; screenAu: number }[];
@@ -1009,16 +1062,35 @@ export interface MoonBarLayout {
 
 /**
  * Left-to-right moon-strip layout for the active View.
- * Each moon's `screenAu` is its sky offset along screen-right, so the order
- * matches the 3D disk after Sky/North, Roll, 180°, and Mirror.
+ * Horizontal: `screenAu` follows screen-right, labels E/W.
+ * Vertical: `screenAu` follows screen-down so screen-top maps to the left end,
+ * labels N/S for celestial north/south as they appear on screen.
  */
-export function moonBarLayout(snap: PlanetSnapshot, view?: CompassView): MoonBarLayout {
-  const right = moonBarScreenRight(snap, view);
+export function moonBarLayout(
+  snap: PlanetSnapshot,
+  view?: CompassView,
+  previousAxis?: MoonBarAxis | null,
+): MoonBarLayout {
+  const axis = moonBarAxisForTilt(moonBarPlaneTiltDeg(snap, view), previousAxis);
   const radiusAu = profile(snap.id).radiusKm / AU_KM;
   const maxAu = Math.max(...snap.moons.map((m) => Math.hypot(m.eastAu, m.northAu)), radiusAu * 2);
+  if (axis === "vertical") {
+    const up = moonBarScreenUp(snap, view);
+    const north = skyAxes(CELESTIAL_NORTH, snap.toEarth).north;
+    const northOnTop = dot(north, up) >= 0;
+    return {
+      axis,
+      leftLabel: northOnTop ? "N" : "S",
+      rightLabel: northOnTop ? "S" : "N",
+      maxAu,
+      moons: snap.moons.map((m) => ({ name: m.name, screenAu: -dot(m.position, up) })),
+    };
+  }
+  const right = moonBarScreenRight(snap, view);
   const east = skyAxes(snap.north, snap.toEarth).east;
   const eastOnLeft = dot(east, right) <= 0;
   return {
+    axis,
     leftLabel: eastOnLeft ? "E" : "W",
     rightLabel: eastOnLeft ? "W" : "E",
     maxAu,
@@ -1026,7 +1098,9 @@ export function moonBarLayout(snap: PlanetSnapshot, view?: CompassView): MoonBar
   };
 }
 
-/** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
+let moonBarMemory: { id: string; axis: MoonBarAxis } | null = null;
+
+/** East-west or north-south moon strip. Positions stay in sub-pixel canvas space so playback glides. */
 function paintMoonBar(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -1040,7 +1114,9 @@ function paintMoonBar(
   const right = w - 16;
   const mid = (left + right) / 2;
   const half = Math.max(8, (right - left) / 2 - 8);
-  const layout = moonBarLayout(snap, view);
+  const previous = moonBarMemory?.id === snap.id ? moonBarMemory.axis : null;
+  const layout = moonBarLayout(snap, view, previous);
+  moonBarMemory = { id: snap.id, axis: layout.axis };
   const byName = new Map(layout.moons.map((row) => [row.name, row.screenAu]));
   ctx.strokeStyle = "rgba(204,204,168,0.55)";
   ctx.beginPath();
