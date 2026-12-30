@@ -6,6 +6,7 @@ import {
   earthSnapshot,
   earthTapKind,
   earthWiggle,
+  earthCompassCameraDirection,
   earthViewUp,
   formatApsisCountdown,
   formatDayLength,
@@ -329,7 +330,7 @@ function setViewMirror(mirror: boolean): void {
 function liveCompassView(snap: PlanetSnapshot): { up: { x: number; y: number; z: number }; mirror: boolean } {
   if (isEarthSnapshot(snap)) {
     return {
-      up: earthViewUp(snap.toEarth, snap.earth.eclipticNorth),
+      up: earthViewUp(earthCompassCameraDirection(snap.date, snap.toSun), snap.earth.eclipticNorth),
       mirror: false,
     };
   }

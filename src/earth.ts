@@ -270,18 +270,69 @@ export function earthAxisLeanDeg(date: Date): number {
  */
 export const EARTH_CAMERA_SIDE_DEG = 32;
 
-/**
- * Camera look-from direction: in the ecliptic plane, offset from the Sun
- * so the axis lean toward or away from the Sun is obvious.
- * The camera stays locked to the Sun; Earth spins underneath it.
- */
-export function earthCameraDirection(date: Date, sunDir?: Vec3): Vec3 {
+/** Keep the camera off the poles so the axis lean and both limbs stay readable. */
+export const EARTH_CAMERA_ELEVATION_MAX_DEG = 72;
+
+function earthCameraAzimuth(date: Date, sunDir?: Vec3): Vec3 {
   const north = eclipticNorthEqj(date);
   const sun = norm(sunDir ?? earthToSun(date));
   let sunEq = sub(sun, scale(north, dot(sun, north)));
   if (lengthOf(sunEq) < 1e-8) sunEq = sub({ x: 1, y: 0, z: 0 }, scale(north, north.x));
-  sunEq = norm(sunEq);
-  return norm(rodrigues(sunEq, north, (EARTH_CAMERA_SIDE_DEG * Math.PI) / 180));
+  return norm(sunEq);
+}
+
+/**
+ * Camera elevation above the ecliptic, degrees.
+ * Solves for the tilt that puts the observer's latitude on the disk center,
+ * then clamps so the poles and axis lean stay readable.
+ * Northern observers look down from above the ecliptic; southern observers
+ * look up from below. The result is continuous in latitude.
+ */
+function earthCameraSide(date: Date, sunDir?: Vec3): Vec3 {
+  const azimuth = earthCameraAzimuth(date, sunDir);
+  return norm(rodrigues(azimuth, eclipticNorthEqj(date), (EARTH_CAMERA_SIDE_DEG * Math.PI) / 180));
+}
+
+export function earthCameraElevationDeg(date: Date, observerLatDeg: number, sunDir?: Vec3): number {
+  const edge = earthCompassCameraDirection(date, sunDir);
+  const leanDeg = (Math.asin(clamp(dot(edge, earthNorth(date)), -1, 1)) * 180) / Math.PI;
+  return clamp(observerLatDeg - leanDeg, -EARTH_CAMERA_ELEVATION_MAX_DEG, EARTH_CAMERA_ELEVATION_MAX_DEG);
+}
+
+/** Edge-on compass camera: in the ecliptic plane, 32° off the Sun, elevation 0. */
+export function earthCompassCameraDirection(date: Date, sunDir?: Vec3): Vec3 {
+  return earthCameraSide(date, sunDir);
+}
+
+/**
+ * Main-globe camera: 32° off the Earth–Sun line, then elevated to the
+ * observer's latitude so the pin sits near the middle of the disk.
+ * The camera stays locked to the Sun; Earth spins underneath it.
+ */
+export function earthCameraDirection(date: Date, observerLatDeg: number, sunDir?: Vec3): Vec3 {
+  const side = earthCameraSide(date, sunDir);
+  const eclipticNorth = eclipticNorthEqj(date);
+  const elevation = (earthCameraElevationDeg(date, observerLatDeg, sunDir) * Math.PI) / 180;
+  return norm(add(scale(side, Math.cos(elevation)), scale(eclipticNorth, Math.sin(elevation))));
+}
+
+/** Snapshot framed for the fixed edge-on compass, independent of main-camera elevation. */
+export function earthCompassSnapshot(snap: EarthSnapshot): EarthSnapshot {
+  const toEarth = earthCompassCameraDirection(snap.date, snap.toSun);
+  const subLonDeg = earthTextureSubLon(snap.date, toEarth);
+  const subLatDeg = (Math.asin(clamp(dot(norm(toEarth), snap.north), -1, 1)) * 180) / Math.PI;
+  const phaseAngleDeg = (Math.acos(clamp(dot(norm(toEarth), norm(snap.toSun)), -1, 1)) * 180) / Math.PI;
+  const phaseFraction = (1 + Math.cos((phaseAngleDeg * Math.PI) / 180)) / 2;
+  return {
+    ...snap,
+    toEarth,
+    subLonDeg,
+    subLatDeg,
+    phaseAngleDeg,
+    phaseFraction,
+    illuminationPct: phaseFraction * 100,
+    sunAngle: sunAngleOnSky(toEarth, snap.toSun, snap.earth.eclipticNorth),
+  };
 }
 
 /** Earth camera up: ecliptic north. View roll is ignored on this screen. */
@@ -397,7 +448,7 @@ export function earthSnapshot(
   const live = earthLive(date, observer, location);
   const north = earthFixedAxes(date).north;
   const toSun = earthToSun(date);
-  const toEarth = earthCameraDirection(date, toSun);
+  const toEarth = earthCameraDirection(date, location.lat, toSun);
   const subLonDeg = earthTextureSubLon(date, toEarth);
   const subLatDeg = (Math.asin(clamp(dot(norm(toEarth), north), -1, 1)) * 180) / Math.PI;
   const night = opts.night ? sunTimes(date, observer) : { sunrise: null, solarNoon: null, sunset: null };
