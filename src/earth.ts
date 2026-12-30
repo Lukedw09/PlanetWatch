@@ -172,14 +172,28 @@ export function earthTextureSubLon(date: Date, toCamera: Vec3): number {
 }
 
 /**
- * Three.js sphere UVs sit this many degrees off the compass-dial sampling
- * for the Solar System Scope Earth map, so the 3D globe adds the offset
- * before building the body frame. The observer pin then lands on the coast.
+ * Screen-right coordinate for a geographic point on the un-mirrored Earth view.
+ * Positive x is east, so Los Angeles sits left of New York when both face the camera.
  */
-export const EARTH_MESH_SUBLON_OFFSET = 37;
-
-export function earthMeshSubLon(textureSubLonDeg: number): number {
-  return norm360(textureSubLonDeg + EARTH_MESH_SUBLON_OFFSET);
+export function earthFrontScreen(
+  date: Date,
+  latDeg: number,
+  lonDeg: number,
+  toCamera: Vec3,
+  north: Vec3,
+): { x: number; y: number; front: number } {
+  const point = geographicToEqj(date, latDeg, lonDeg);
+  const front = norm(toCamera);
+  const pole = norm(north);
+  let east = cross(pole, front);
+  if (lengthOf(east) < 1e-8) east = cross({ x: 0, y: 0, z: 1 }, front);
+  east = norm(east);
+  const up = norm(cross(front, east));
+  return {
+    x: dot(point, east),
+    y: dot(point, up),
+    front: dot(point, front),
+  };
 }
 
 /**

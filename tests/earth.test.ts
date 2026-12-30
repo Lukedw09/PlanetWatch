@@ -10,9 +10,8 @@ import {
   EARTH_DOUBLE_MS,
   EARTH_HIT_RADIUS_PX,
   EARTH_WIGGLE_MS,
-  EARTH_MESH_SUBLON_OFFSET,
   earthCameraDirection,
-  earthMeshSubLon,
+  earthFrontScreen,
   earthSnapshot,
   earthSunDistanceAu,
   earthTapKind,
@@ -124,9 +123,20 @@ describe("observer pin and globe orientation", () => {
     expect(lengthOf(cam)).toBeCloseTo(1, 6);
     expect(earthTextureSubLon(WHEN, snap.toEarth)).toBeGreaterThanOrEqual(0);
     expect(earthTextureSubLon(WHEN, snap.toEarth)).toBeLessThan(360);
-    expect(EARTH_MESH_SUBLON_OFFSET).toBe(37);
-    expect(earthMeshSubLon(10)).toBe(47);
-    expect(earthMeshSubLon(350)).toBe(27);
+  });
+
+  it("puts Los Angeles west of New York on the un-mirrored front hemisphere", () => {
+    const noon = new Date("2026-12-30T20:00:00Z");
+    const snap = earthSnapshot(noon, LA, DEFAULT_LOCATION, { night: true });
+    const losAngeles = earthFrontScreen(noon, 34.0522, -118.2437, snap.toEarth, snap.north);
+    const newYork = earthFrontScreen(noon, 40.7128, -74.006, snap.toEarth, snap.north);
+    expect(losAngeles.front).toBeGreaterThan(0.2);
+    expect(newYork.front).toBeGreaterThan(0.2);
+    expect(losAngeles.x).toBeLessThan(newYork.x);
+    expect(losAngeles.y).toBeGreaterThan(0);
+    const subsolar = earthFrontScreen(noon, snap.earth.subsolar.latDeg, snap.earth.subsolar.lonDeg, snap.toEarth, snap.north);
+    expect(subsolar.front).toBeGreaterThan(0.5);
+    expect(Math.abs(snap.earth.subsolar.lonDeg - DEFAULT_LOCATION.lon)).toBeLessThan(8);
   });
 
   it("fills the Earth readout stats for Los Angeles", () => {

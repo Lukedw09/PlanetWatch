@@ -22,13 +22,15 @@ describe("distance bar caption", () => {
     expect(distanceCaption(4.63, 693e6, 6.5)).toBe("4.63 AU · 693 million km · 71% of max distance");
   });
 
-  it("captions Earth with Sun distance, percent of aphelion, and the next apsis", () => {
+  it("keeps the Earth–Sun caption on one line and leaves the apsis for the subtitle", () => {
     const snap = earthSnapshot(new Date("2026-12-30T20:00:00Z"), makeObserver(DEFAULT_LOCATION), DEFAULT_LOCATION, {
       night: true,
     });
     const caption = earthDistanceCaption(snap);
-    expect(caption).toMatch(/^\d\.\d{3} AU · \d+\.\d million km · \d+% of max distance · (Perihelion|Aphelion) in /);
+    expect(caption).toMatch(/^\d\.\d{3} AU · \d+\.\d million km · \d+% of max distance$/);
+    expect(caption).not.toMatch(/Perihelion|Aphelion/);
     expect(snap.earth.sunDistanceAu).toBeGreaterThan(0.983);
     expect(snap.earth.sunDistanceAu).toBeLessThan(1.017);
+    expect(snap.earth.nextApsis).not.toBeNull();
   });
 });

@@ -5,6 +5,7 @@ import {
   earthSnapshot,
   earthTapKind,
   earthWiggle,
+  formatApsisCountdown,
   formatDayLength,
   formatSubsolarLat,
   hitEarthDot,
@@ -567,11 +568,18 @@ function paintLabels(): void {
 }
 
 function hasEvent(snap: PlanetSnapshot): boolean {
-  if (snap.id === "earth") return false;
+  if (isEarthSnapshot(snap)) return snap.earth.nextApsis != null;
   return snap.daysToOpposition != null || (snap.daysToMaxElongation != null && snap.maxElongationKind != null);
 }
 
 function eventCopy(snap: PlanetSnapshot): { title: string; sub: string } | null {
+  if (isEarthSnapshot(snap) && snap.earth.nextApsis) {
+    const apsis = snap.earth.nextApsis;
+    return {
+      title: formatApsisCountdown(apsis),
+      sub: apsis.kind === "perihelion" ? "closest to the Sun" : "farthest from the Sun",
+    };
+  }
   if (snap.daysToOpposition != null) {
     return { title: `Opposition in ${Math.round(snap.daysToOpposition)} days`, sub: "closest & brightest" };
   }

@@ -10,7 +10,7 @@ import {
   type Vec3,
   type ViewId,
 } from "./ephemeris";
-import { earthMeshSubLon, geographicToEqj, isEarthSnapshot } from "./earth";
+import { geographicToEqj, isEarthSnapshot } from "./earth";
 import {
   SATURN_RING_OUTER,
   moonLabelPads,
@@ -572,8 +572,7 @@ export class PlanetStage {
     this.sun.position.copy(sunDir).multiplyScalar(40);
     this.ringMat.uniforms.sunDir.value.copy(sunDir);
     this.glow.position.copy(view).multiplyScalar(-3.5);
-    const subLon = snap.id === "earth" ? earthMeshSubLon(snap.subLonDeg) : snap.subLonDeg;
-    const basis = planetBasis(snap.north, snap.toEarth, subLon);
+    const basis = planetBasis(snap.north, snap.toEarth, snap.subLonDeg);
     const x = v3(basis.x).multiplyScalar(-1);
     const y = v3(basis.z);
     const z = v3(basis.y);
@@ -660,7 +659,8 @@ export class PlanetStage {
     for (let i = snap.moons.length; i < this.shadowRoot.children.length; i++) {
       this.shadowRoot.children[i]!.visible = false;
     }
-    this.renderer.domElement.classList.toggle("mirror-x", viewAdjust.mirror);
+    const mirrored = snap.id === "earth" ? !viewAdjust.mirror : viewAdjust.mirror;
+    this.renderer.domElement.classList.toggle("mirror-x", mirrored);
     this.renderer.render(this.scene, this.camera);
   }
 }

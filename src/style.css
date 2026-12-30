@@ -163,6 +163,10 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   background: radial-gradient(circle at 35% 32%, #d2e8ff, #60a0e0 42%, #4070a0 74%, #2a4d78);
   box-shadow: inset -3px -2px 4px rgba(0, 0, 0, 0.35);
 }
+body[data-planet="earth"] .earth {
+  background: radial-gradient(circle at 35% 32%, #fff6c2, #f8f090 46%, #e0c85a 78%, #b89a32);
+  box-shadow: inset -3px -2px 4px rgba(80, 60, 0, 0.28);
+}
 .track {
   grid-column: 2;
   grid-row: 1 / span 2;
@@ -718,6 +722,30 @@ body[data-planet="saturn"] #dist-planet {
   #left-col { display: contents; }
   #left-col > * { position: relative; }
   #event { display: none; }
+  body[data-planet="earth"] #app {
+    grid-template-areas:
+      "title title"
+      "stage stage"
+      "distance distance"
+      "event event"
+      "moons moons"
+      "tabs tabs"
+      "panel controls";
+  }
+  body[data-planet="earth"]:not([data-moons="true"]) #app {
+    grid-template-areas:
+      "title title"
+      "stage stage"
+      "distance distance"
+      "event event"
+      "tabs tabs"
+      "panel controls";
+  }
+  body[data-planet="earth"] #event {
+    display: block;
+    grid-area: event;
+    padding: 0 10px 4px;
+  }
   #moons-canvas { display: none; }
   body[data-moons="true"] #moons-canvas {
     display: block;
@@ -893,6 +921,12 @@ body[data-planet="saturn"] #dist-planet {
   }
   body:not([data-panel="readout"]):not([data-moons="true"]) #app {
     grid-template-areas: "title" "stage" "distance" "tabs" "panel" "controls";
+  }
+  body[data-planet="earth"]:not([data-panel="readout"]) #app {
+    grid-template-areas: "title" "stage" "distance" "event" "moons" "tabs" "panel" "controls";
+  }
+  body[data-planet="earth"]:not([data-panel="readout"]):not([data-moons="true"]) #app {
+    grid-template-areas: "title" "stage" "distance" "event" "tabs" "panel" "controls";
   }
   body:not([data-panel="readout"]) #controls { margin: 0 10px calc(10px + env(safe-area-inset-bottom)); }
   body[data-panel="orbit"] #controls,

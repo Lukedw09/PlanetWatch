@@ -24,7 +24,7 @@ import {
   type PlanetSnapshot,
   type Vec3,
 } from "./ephemeris";
-import { earthWiggle, formatApsisCountdown, isEarthSnapshot, type EarthWiggle } from "./earth";
+import { earthWiggle, isEarthSnapshot, type EarthWiggle } from "./earth";
 import { drawPlanetIcon } from "./icons";
 import { screenPoleAngle } from "./orient";
 import { terminatorShade, terminatorSoftness } from "./shade";
@@ -887,7 +887,8 @@ function paintCompass(
   const overlay = diskOverlay(snap.north, snap.toEarth, snap.toSun, up);
   ctx.save();
   ctx.translate(cx, cy);
-  if (view?.mirror) ctx.scale(-1, 1);
+  const mirrored = snap.id === "earth" ? !view?.mirror : !!view?.mirror;
+  if (mirrored) ctx.scale(-1, 1);
   drawBezel(ctx, m);
   if (snap.id === "saturn") fillSaturnBand(ctx, m.globe, snap.subLatDeg, pa, maxRadius, "back");
   paintGlobe(ctx, m.globe, snap, pa, sunAngle);
@@ -1091,9 +1092,7 @@ export function earthDistanceCaption(snap: PlanetSnapshot): string {
   const live = snap.earth;
   const million = live.sunDistanceKm / 1e6;
   const km = `${million.toFixed(1)} million km`;
-  const apsis = formatApsisCountdown(live.nextApsis);
-  const base = `${live.sunDistanceAu.toFixed(3)} AU · ${km} · ${maxDistancePct(live.sunDistanceAu, snap.maxAu)}% of max distance`;
-  return apsis ? `${base} · ${apsis}` : base;
+  return `${live.sunDistanceAu.toFixed(3)} AU · ${km} · ${maxDistancePct(live.sunDistanceAu, snap.maxAu)}% of max distance`;
 }
 
 export function updateDistance(snap: PlanetSnapshot): void {
