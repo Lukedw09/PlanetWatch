@@ -24,7 +24,7 @@ import {
   type PlanetSnapshot,
   type Vec3,
 } from "./ephemeris";
-import { earthWiggle, isEarthSnapshot, type EarthWiggle } from "./earth";
+import { earthFrontScreen, earthWiggle, isEarthSnapshot, type EarthWiggle } from "./earth";
 import { drawPlanetIcon } from "./icons";
 import { screenPoleAngle } from "./orient";
 import { terminatorShade, terminatorSoftness } from "./shade";
@@ -907,6 +907,21 @@ function paintCompass(
   ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
   ctx.fill();
   drawSubSolar(ctx, m.globe, overlay.subSolar);
+  if (isEarthSnapshot(snap)) {
+    const pin = earthFrontScreen(
+      snap.date,
+      snap.earth.observerLatDeg,
+      snap.earth.observerLonDeg,
+      snap.toEarth,
+      snap.north,
+    );
+    if (pin.front > 0.02) {
+      ctx.fillStyle = "#fce4b4";
+      ctx.beginPath();
+      ctx.arc(pin.x * m.globe, -pin.y * m.globe, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   ctx.restore();
 }
 

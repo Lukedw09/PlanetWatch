@@ -197,20 +197,66 @@ export function earthFrontScreen(
 }
 
 /**
- * Camera look-from direction: keep the observer pin on the near hemisphere
- * and slide toward the terminator so day and night both read.
+ * Texture UV for a geographic point on the Solar System Scope Earth map.
+ * Longitude 0° is the image center; the left edge is 180°.
  */
-export function earthCameraDirection(observerDir: Vec3, sunDir: Vec3): Vec3 {
-  const observer = norm(observerDir);
-  const sun = norm(sunDir);
-  const dayness = dot(observer, sun);
-  const sunWeight = dayness >= 0 ? 0.28 : 0.46;
-  const mixed = add(scale(observer, 1 - sunWeight), scale(sun, sunWeight));
-  let cam = lengthOf(mixed) < 1e-8 ? observer : norm(mixed);
-  if (dot(cam, observer) < 0.38) {
-    cam = norm(add(scale(observer, 0.82), scale(cam, 0.18)));
-  }
-  return cam;
+export function earthTextureUv(latDeg: number, lonDeg: number): { u: number; v: number } {
+  const u = ((((lonDeg + 180) % 360) + 360) % 360) / 360;
+  const v = (90 - Math.max(-90, Math.min(90, latDeg))) / 180;
+  return { u, v };
+}
+
+/**
+ * Mesh-local point for a geographic coordinate, matching Three.js sphere UVs
+ * and the Earth texture. This is the same space the globe mesh uses.
+ */
+export function earthMeshLocal(latDeg: number, lonDeg: number): Vec3 {
+  const lat = (latDeg * Math.PI) / 180;
+  const lon = (lonDeg * Math.PI) / 180;
+  const cl = Math.cos(lat);
+  return {
+    x: cl * Math.cos(lon),
+    y: Math.sin(lat),
+    z: -cl * Math.sin(lon),
+  };
+}
+
+/** Recover geographic coordinates from a mesh-local Earth point. */
+export function earthMeshLocalToGeo(local: Vec3): SubsolarPoint {
+  const r = lengthOf(local) || 1;
+  const x = local.x / r;
+  const y = local.y / r;
+  const z = local.z / r;
+  const latDeg = (Math.asin(clamp(y, -1, 1)) * 180) / Math.PI;
+  let u = Math.atan2(z, -x) / (Math.PI * 2);
+  if (u < 0) u += 1;
+  let lonDeg = u * 360 - 180;
+  if (lonDeg > 180) lonDeg -= 360;
+  return { latDeg, lonDeg };
+}
+
+/**
+ * Camera look-from direction: face the observer so their city stays centered.
+ * Day and night still come from the live Sun direction, not from this framing.
+ */
+export function earthCameraDirection(observerDir: Vec3, _sunDir?: Vec3): Vec3 {
+  return norm(observerDir);
+}
+
+/** Earth camera up: geographic north, then any explicit View roll. */
+export function earthViewUp(toCamera: Vec3, north: Vec3, rollDeg: number): Vec3 {
+  const front = norm(toCamera);
+  let up = sub(norm(north), scale(front, dot(norm(north), front)));
+  if (lengthOf(up) < 1e-8) up = sub({ x: 0, y: 0, z: 1 }, scale(front, front.z));
+  up = norm(up);
+  if (!rollDeg) return up;
+  const rad = (rollDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const axis = front;
+  const d = dot(up, axis);
+  const cr = cross(axis, up);
+  return norm(add(add(scale(up, c), scale(cr, s)), scale(axis, d * (1 - c))));
 }
 
 export function nextEarthApsis(date: Date): EarthApsis | null {
@@ -290,7 +336,7 @@ export function earthSnapshot(
   const live = earthLive(date, observer, location);
   const north = earthFixedAxes(date).north;
   const toSun = earthToSun(date);
-  const toEarth = earthCameraDirection(live.observerDir, toSun);
+  const toEarth = earthCameraDirection(live.observerDir);
   const subLonDeg = earthTextureSubLon(date, toEarth);
   const subLatDeg = (Math.asin(clamp(dot(norm(toEarth), north), -1, 1)) * 180) / Math.PI;
   const night = opts.night ? sunTimes(date, observer) : { sunrise: null, solarNoon: null, sunset: null };

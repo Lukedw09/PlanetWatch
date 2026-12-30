@@ -10,7 +10,12 @@ import {
   type Vec3,
   type ViewId,
 } from "./ephemeris";
-import { geographicToEqj, isEarthSnapshot } from "./earth";
+import { earthMeshLocal, earthViewUp, geographicToEqj, isEarthSnapshot } from "./earth";
+import {
+  EARTH_CLOUD_RADIUS,
+  earthCloudOpacity,
+  loadEarthCloudCanvas,
+} from "./earthClouds";
 import {
   SATURN_RING_OUTER,
   moonLabelPads,
@@ -177,6 +182,10 @@ export class PlanetStage {
   private readonly hasNightUniform = { value: 0 };
   private readonly pin: THREE.Mesh;
   private atmosphere: THREE.Mesh;
+  private clouds: THREE.Mesh;
+  private cloudMap: THREE.CanvasTexture | null = null;
+  private cloudFailed = false;
+  private readonly cloudOpacityUniform = { value: 0 };
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -327,7 +336,47 @@ export class PlanetStage {
       new THREE.MeshBasicMaterial({ color: 0xfce4b4 }),
     );
     this.pin.visible = false;
-    this.group.add(this.pin);
+    this.pin.renderOrder = 3;
+    this.body.add(this.pin);
+    this.clouds = new THREE.Mesh(
+      new THREE.SphereGeometry(EARTH_CLOUD_RADIUS, 96, 64),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uCloudMap: { value: this.blank },
+          uSunLocal: this.sunLocalUniform,
+          uOpacity: this.cloudOpacityUniform,
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vLocalPos;
+          void main() {
+            vUv = uv;
+            vLocalPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          varying vec2 vUv;
+          varying vec3 vLocalPos;
+          uniform sampler2D uCloudMap;
+          uniform vec3 uSunLocal;
+          uniform float uOpacity;
+          void main() {
+            float alpha = texture2D(uCloudMap, vUv).a;
+            if (alpha < 0.02 || uOpacity < 0.01) discard;
+            float mu = dot(normalize(vLocalPos), normalize(uSunLocal));
+            float day = smoothstep(-0.18, 0.22, mu);
+            float shade = mix(0.26, 1.0, day);
+            gl_FragColor = vec4(vec3(0.94, 0.96, 0.99) * shade, alpha * uOpacity * 0.84);
+          }
+        `,
+      }),
+    );
+    this.clouds.visible = false;
+    this.clouds.renderOrder = 1;
+    this.body.add(this.clouds);
     this.scene.add(this.group);
     this.scene.add(this.moonRoot);
     this.nightMapUniform.value = this.blank;
@@ -554,7 +603,10 @@ export class PlanetStage {
     let bodyPx = framePx * (mode === "mobile" ? 0.38 : 0.22) * angScale;
     if (snap.id === "earth") bodyPx = framePx * (mode === "mobile" ? 0.4 : 0.26);
     const zenith = observer ? zenithDirection(snap.date, observer) : { x: 0, y: 0, z: 1 };
-    const up = viewCameraUp(viewAdjust, snap.toEarth, zenith, snap.north);
+    const up =
+      snap.id === "earth"
+        ? earthViewUp(snap.toEarth, snap.north, viewAdjust.rollDeg)
+        : viewCameraUp(viewAdjust, snap.toEarth, zenith, snap.north);
     if (snap.id === "saturn") {
       const pa = screenPoleAngle(snap.north, snap.toEarth, up);
       bodyPx = saturnFitBodyPx(bodyPx, cssW, cssH, mode, pa, snap.subLatDeg);
@@ -602,13 +654,15 @@ export class PlanetStage {
     this.bodyMat.needsUpdate = true;
     this.rings.visible = snap.id === "saturn";
     if (isEarthSnapshot(snap)) {
+      const local = earthMeshLocal(snap.earth.observerLatDeg, snap.earth.observerLonDeg);
+      this.pin.position.set(local.x, local.y, local.z).multiplyScalar(1.02);
       const pinEqj = geographicToEqj(snap.date, snap.earth.observerLatDeg, snap.earth.observerLonDeg);
-      const local = worldToLocal(pinEqj, basis);
-      local.normalize().multiplyScalar(1.035);
-      this.pin.position.copy(local);
-      this.pin.visible = dot(pinEqj, snap.toEarth) > -0.04;
+      this.pin.visible = dot(pinEqj, snap.toEarth) > 0.02;
+      this.updateClouds(snap.date);
     } else {
       this.pin.visible = false;
+      this.clouds.visible = false;
+      this.cloudOpacityUniform.value = 0;
     }
     const radiusAu = p.radiusKm / AU_KM;
     this.ensureMoons(snap.moons.length);
@@ -659,8 +713,44 @@ export class PlanetStage {
     for (let i = snap.moons.length; i < this.shadowRoot.children.length; i++) {
       this.shadowRoot.children[i]!.visible = false;
     }
-    const mirrored = snap.id === "earth" ? !viewAdjust.mirror : viewAdjust.mirror;
-    this.renderer.domElement.classList.toggle("mirror-x", mirrored);
+    this.renderer.domElement.classList.toggle("mirror-x", viewAdjust.mirror);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateClouds(date: Date): void {
+    const opacity = earthCloudOpacity(date.getTime(), Date.now());
+    this.cloudOpacityUniform.value = opacity;
+    if (opacity <= 0.01) {
+      this.clouds.visible = false;
+      return;
+    }
+    this.requestClouds();
+    this.clouds.visible = this.cloudMap != null;
+  }
+
+  private requestClouds(): void {
+    if (this.cloudMap || this.cloudFailed || this.loading.has("earth-clouds")) return;
+    this.loading.add("earth-clouds");
+    void loadEarthCloudCanvas()
+      .then((canvas) => {
+        if (!canvas) {
+          this.cloudFailed = true;
+          return;
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        this.cloudMap = tex;
+        const mat = this.clouds.material as THREE.ShaderMaterial;
+        mat.uniforms.uCloudMap.value = tex;
+      })
+      .catch(() => {
+        this.cloudFailed = true;
+      })
+      .finally(() => {
+        this.loading.delete("earth-clouds");
+      });
   }
 }
