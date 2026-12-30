@@ -48,7 +48,7 @@ import {
   fillCloudGaps,
   proceduralCloudAlpha,
 } from "../src/earthClouds";
-import { compassSubsolarDirection, diskOverlay, orbitDiagramLayout, projectCompassPoint, projectedPoleMarker } from "../src/diagrams";
+import { compassSubsolarDirection, compassTextureGeographic, diskOverlay, orbitDiagramLayout, projectCompassPoint, projectedPoleMarker } from "../src/diagrams";
 import { dot, lengthOf, planetSubsolarSurface } from "../src/ephemeris";
 import { screenPoleAngle } from "../src/orient";
 import { explanation, popupCopy, EARTH_READOUT_IDS } from "../src/explain";
@@ -291,6 +291,15 @@ describe("observer pin and globe orientation", () => {
         dot(geographicToEqj(row.date, sub.latDeg + 8, sub.lonDeg), snap.toSun),
       );
       expect(dot(live.toSun, geographicToEqj(row.date, sub.latDeg, sub.lonDeg))).toBeGreaterThan(0.999);
+      if (overlay.subSolar.front > 0) {
+        const pa = screenPoleAngle(snap.north, snap.toEarth, snap.earth.eclipticNorth);
+        const painted = compassTextureGeographic(snap, pa, true, overlay.subSolar.x, overlay.subSolar.y);
+        expect(painted, row.date.toISOString()).not.toBeNull();
+        expect(painted!.latDeg, row.date.toISOString()).toBeGreaterThan(sub.latDeg - 1);
+        expect(painted!.latDeg, row.date.toISOString()).toBeLessThan(sub.latDeg + 1);
+        const dlon = ((painted!.lonDeg - sub.lonDeg + 540) % 360) - 180;
+        expect(Math.abs(dlon), row.date.toISOString()).toBeLessThan(1);
+      }
     }
     const later = new Date("2026-06-21T18:00:00Z");
     const noon = subsolarPoint(JUNE_SOLSTICE);
@@ -362,6 +371,13 @@ describe("observer pin and globe orientation", () => {
     expect(sub.x).toBeGreaterThan(brazil.x);
     expect(sub.x).toBeLessThan(africa.x);
     expect(sub.front).toBeGreaterThan(0.2);
+    const pa = screenPoleAngle(snap.north, snap.toEarth, snap.earth.eclipticNorth);
+    const painted = compassTextureGeographic(snap, pa, true, brazil.x, brazil.y);
+    expect(painted).not.toBeNull();
+    expect(painted!.latDeg).toBeGreaterThan(-16.8);
+    expect(painted!.latDeg).toBeLessThan(-14.8);
+    expect(painted!.lonDeg).toBeGreaterThan(-48.9);
+    expect(painted!.lonDeg).toBeLessThan(-46.9);
   });
 
   it("fills the Earth readout stats for Los Angeles", () => {
