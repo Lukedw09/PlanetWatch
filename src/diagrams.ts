@@ -966,16 +966,67 @@ function saturnBleed(host: HTMLElement, snap: PlanetSnapshot, half: number, up: 
   return Math.max(0, Math.min(rx, canvasRoom) - half);
 }
 
+/**
+ * Screen-right on the planet stage, matching Three.js `lookAt` and the Mirror flip.
+ * Positive is the right-hand side of the visible disk.
+ */
+export function moonBarScreenRight(snap: PlanetSnapshot, view?: CompassView): Vec3 {
+  const front = norm(snap.toEarth);
+  const rawUp = view?.up ?? CELESTIAL_NORTH;
+  let screenUp = sub(rawUp, scale(front, dot(rawUp, front)));
+  if (lengthOf(screenUp) < 1e-8) {
+    screenUp = sub(CELESTIAL_NORTH, scale(front, dot(CELESTIAL_NORTH, front)));
+  }
+  if (lengthOf(screenUp) < 1e-8) screenUp = { x: 1, y: 0, z: 0 };
+  screenUp = norm(screenUp);
+  let right = cross(screenUp, front);
+  right = lengthOf(right) < 1e-8 ? { x: 1, y: 0, z: 0 } : norm(right);
+  return view?.mirror ? scale(right, -1) : right;
+}
+
+export interface MoonBarLayout {
+  leftLabel: "E" | "W";
+  rightLabel: "E" | "W";
+  /** Sky-plane radius used to scale the strip, AU. */
+  maxAu: number;
+  moons: { name: string; screenAu: number }[];
+}
+
+/**
+ * Left-to-right moon-strip layout for the active View.
+ * Each moon's `screenAu` is its sky offset along screen-right, so the order
+ * matches the 3D disk after Sky/North, Roll, 180°, and Mirror.
+ */
+export function moonBarLayout(snap: PlanetSnapshot, view?: CompassView): MoonBarLayout {
+  const right = moonBarScreenRight(snap, view);
+  const radiusAu = profile(snap.id).radiusKm / AU_KM;
+  const maxAu = Math.max(...snap.moons.map((m) => Math.hypot(m.eastAu, m.northAu)), radiusAu * 2);
+  const east = skyAxes(snap.north, snap.toEarth).east;
+  const eastOnLeft = dot(east, right) <= 0;
+  return {
+    leftLabel: eastOnLeft ? "E" : "W",
+    rightLabel: eastOnLeft ? "W" : "E",
+    maxAu,
+    moons: snap.moons.map((m) => ({ name: m.name, screenAu: dot(m.position, right) })),
+  };
+}
+
 /** East-west moon strip. Positions stay in sub-pixel canvas space so playback glides. */
-function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap: PlanetSnapshot): void {
+function paintMoonBar(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  snap: PlanetSnapshot,
+  view?: CompassView,
+): void {
   if (snap.moons.length === 0 || w < 2 || h < 2) return;
   const y = Math.max(12, Math.min(16, h * 0.24));
   const left = 16;
   const right = w - 16;
   const mid = (left + right) / 2;
   const half = Math.max(8, (right - left) / 2 - 8);
-  const radiusAu = profile(snap.id).radiusKm / AU_KM;
-  const maxAu = Math.max(...snap.moons.map((m) => Math.abs(m.eastAu)), radiusAu * 2);
+  const layout = moonBarLayout(snap, view);
+  const byName = new Map(layout.moons.map((row) => [row.name, row.screenAu]));
   ctx.strokeStyle = "rgba(204,204,168,0.55)";
   ctx.beginPath();
   ctx.moveTo(left, y);
@@ -989,11 +1040,15 @@ function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap:
   ctx.font = "10px Segoe UI, Helvetica, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
-  ctx.fillText("E", left, y - 8);
-  ctx.fillText("W", right, y - 8);
+  ctx.fillText(layout.leftLabel, left, y - 8);
+  ctx.fillText(layout.rightLabel, right, y - 8);
   ctx.font = "10px Segoe UI, Helvetica, sans-serif";
   const placed = snap.moons
-    .map((m) => ({ m, x: mid - (m.eastAu / maxAu) * half, w: ctx.measureText(m.name).width + 10 }))
+    .map((m) => ({
+      m,
+      x: mid + ((byName.get(m.name) ?? 0) / layout.maxAu) * half,
+      w: ctx.measureText(m.name).width + 10,
+    }))
     .sort((a, b) => a.x - b.x);
   const used: { x: number; level: number; w: number }[] = [];
   for (const { m, x, w: labelW } of placed) {
@@ -1018,10 +1073,10 @@ function paintMoonBar(ctx: CanvasRenderingContext2D, w: number, h: number, snap:
   }
 }
 
-export function drawMoonBar(canvas: HTMLCanvasElement, snap: PlanetSnapshot): void {
+export function drawMoonBar(canvas: HTMLCanvasElement, snap: PlanetSnapshot, view?: CompassView): void {
   const ctx = resize(canvas);
   if (!ctx) return;
-  paintMoonBar(ctx, canvas.clientWidth, canvas.clientHeight, snap);
+  paintMoonBar(ctx, canvas.clientWidth, canvas.clientHeight, snap, view);
 }
 
 /**
@@ -1051,7 +1106,7 @@ export function drawDial(
     const half = Math.max(36, Math.min(w, (h - top) / 2) - 2);
     const maxRadius = Math.min(w / 2 - 2, h - (top + half) - 2, top + half - (moons ? 58 : 2));
     paintCompass(ctx, snap, w / 2, top + half, half, Math.max(half, maxRadius), view);
-    if (moons) paintMoonBar(ctx, w, 56, snap);
+    if (moons) paintMoonBar(ctx, w, 56, snap, view);
     return;
   }
   const side = Math.min(host.clientWidth, host.clientHeight);
